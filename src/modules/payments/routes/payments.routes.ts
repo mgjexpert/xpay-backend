@@ -1,6 +1,5 @@
 import { Router } from 'express';
 import * as directController from '../controllers/direct.controller';
-import * as stripeWebhook from '../controllers/stripe.webhook';
 
 const router = Router();
 
@@ -15,7 +14,8 @@ router.get('/transactions/:id', directController.getDirectTransactionStatus);
 // ==========================================
 // ROTA INBOUND DE PROVEDORES (Webhooks globais)
 // ==========================================
-// A Stripe fará o POST para /api/v1/payments/webhooks/stripe
-router.post('/webhooks/stripe', stripeWebhook.handleStripeWebhook);
+// The Stripe webhook is mounted in core/app.ts with express.raw()
+// so the handler receives the raw body required for signature
+// verification: POST /api/v1/payments/webhooks/stripe
 
 export default router;
