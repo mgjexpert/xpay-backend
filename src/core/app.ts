@@ -1,7 +1,15 @@
+/*
+ * Import order matters: loading env first guarantees dotenv is
+ * applied and required variables are validated before anything
+ * else touches process.env.
+ */
+import './env';
+
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import cron from 'node-cron';
+import { PrismaClient } from '@prisma/client';
 
 import authRoutes from '../modules/auth/routes/auth.routes';
 import checkoutRoutes from '../modules/checkout/routes/checkout.routes';
@@ -23,46 +31,82 @@ import adminRoutes from '../modules/admin/routes/admin.routes';
 
 import { authMiddleware } from '../middleware/auth.middleware';
 import { processSettlements } from './jobs/settlement.job';
+import { handleStripeWebhook } from '../modules/payments/controllers/stripe.webhook';
+import { env } from './env';
+import { logger } from './utils/logger';
+
+const prisma = new PrismaClient();
 
 const app = express();
-const PORT = 8084;
 
 app.set('trust proxy', 1);
 
 app.use(helmet());
 
-app.use(cors({
-  origin(origin, callback) {
-    callback(null, true);
-  },
+/*
+ * CORS. When CORS_ORIGINS is set, only those origins are allowed.
+ * When unset, every origin is accepted (development default) and a
+ * warning is logged in production.
+ */
+const corsOrigins = env.corsOrigins;
 
-  credentials: true,
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (corsOrigins.length === 0) {
+        if (env.isProduction) {
+          logger.warn('cors_wildcard_in_production', {
+            hint: 'Set CORS_ORIGINS to the dashboard/checkout origins.'
+          });
+        }
 
-  methods: [
-    'GET',
-    'POST',
-    'PUT',
-    'PATCH',
-    'DELETE',
-    'OPTIONS'
-  ],
+        return callback(null, true);
+      }
 
-  allowedHeaders: [
-    'Authorization',
-    'Content-Type',
-    'x-api-key',
-    'Accept'
-  ]
-}));
+      if (!origin || corsOrigins.includes(origin)) {
+        return callback(null, true);
+      }
 
-app.use(express.json({
-  limit: '256kb'
-}));
+      return callback(new Error('Origin not allowed by CORS'));
+    },
+
+    credentials: true,
+
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+
+    allowedHeaders: ['Authorization', 'Content-Type', 'x-api-key', 'Accept']
+  })
+);
+
+/*
+ * Stripe webhook endpoint.
+ *
+ * MUST be registered before express.json() so the handler receives
+ * the raw body required for signature verification.
+ */
+app.post(
+  '/api/v1/payments/webhooks/stripe',
+  express.raw({ type: 'application/json', limit: '256kb' }),
+  handleStripeWebhook
+);
+
+app.use(
+  express.json({
+    limit: '256kb'
+  })
+);
 
 app.use((req, res, next) => {
-  console.log(
-    `[${new Date().toISOString()}] ${req.method} ${req.originalUrl}`
-  );
+  const startedAt = Date.now();
+
+  res.on('finish', () => {
+    logger.info('http_request', {
+      method: req.method,
+      path: req.originalUrl,
+      status: res.statusCode,
+      durationMs: Date.now() - startedAt
+    });
+  });
 
   next();
 });
@@ -74,50 +118,67 @@ app.use((req, res, next) => {
 */
 
 const settlementCronEnabled =
-  String(
-    process.env.XPAYMENTS_SETTLEMENT_CRON_ENABLED ??
-    'false'
-  )
+  String(process.env.XPAYMENTS_SETTLEMENT_CRON_ENABLED ?? 'false')
     .trim()
     .toLowerCase() === 'true';
 
 if (settlementCronEnabled) {
   cron.schedule('0 0 * * *', () => {
-    console.log(
-      '⏰ [CRON] Iniciando agendamento diário de liquidação...'
-    );
+    logger.info('cron_settlement_started');
 
     processSettlements().catch(error =>
-      console.error(
-        '❌ [CRON] Falha na liquidação:',
-        error
-      )
+      logger.error('cron_settlement_failed', {
+        error: error instanceof Error ? error.message : String(error)
+      })
     );
   });
 
-  console.log(
-    '✅ [CRON] Serviço de liquidação automática (D+3) iniciado.'
-  );
+  logger.info('cron_settlement_enabled', { schedule: '0 0 * * *' });
 } else {
-  console.log(
-    '⏸️ [CRON] Liquidação automática D+3 desativada. Liberações em modo manual.'
-  );
+  logger.info('cron_settlement_disabled', {
+    hint: 'Settlements released manually (XPAYMENTS_SETTLEMENT_CRON_ENABLED != true).'
+  });
 }
+
+/*
+|--------------------------------------------------------------------------
+| HEALTH CHECKS
+|--------------------------------------------------------------------------
+*/
+
+app.get('/api/health', async (req, res) => {
+  const startedAt = Date.now();
+
+  let dbStatus = 'up';
+
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+  } catch {
+    dbStatus = 'down';
+  }
+
+  const body = {
+    success: true,
+    version: '3.1.0',
+    engine: 'XPAY',
+    status: dbStatus === 'up' ? 'ONLINE' : 'DEGRADED',
+    checks: {
+      database: {
+        status: dbStatus,
+        latencyMs: Date.now() - startedAt
+      }
+    },
+    uptimeSeconds: Math.floor(process.uptime())
+  };
+
+  res.status(dbStatus === 'up' ? 200 : 503).json(body);
+});
 
 /*
 |--------------------------------------------------------------------------
 | PUBLIC API
 |--------------------------------------------------------------------------
 */
-
-app.get('/api/health', (req, res) => {
-  res.json({
-    success: true,
-    version: '3.1.0',
-    engine: 'XPayments',
-    status: 'ONLINE'
-  });
-});
 
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/checkout', checkoutRoutes);
@@ -128,8 +189,8 @@ app.use('/api/v1/payments', paymentRoutes);
 | XPIA PUBLIC API
 |--------------------------------------------------------------------------
 |
-| O endpoint é público para permitir utilização na landing page /support.
-| Possui validação, limites de payload e rate limit interno.
+| Public endpoint used by the landing page /support. Has validation,
+| payload limits and an internal rate limit.
 |
 */
 
@@ -161,8 +222,39 @@ api.use('/', adminRoutes);
 
 app.use('/api/v1', api);
 
-app.listen(PORT, () => {
-  console.log(
-    `🚀 XPayments V3.1 listening on ${PORT}`
-  );
+/*
+|--------------------------------------------------------------------------
+| BOOT & GRACEFUL SHUTDOWN
+|--------------------------------------------------------------------------
+*/
+
+const server = app.listen(env.port, () => {
+  logger.info('server_started', {
+    port: env.port,
+    nodeEnv: env.nodeEnv,
+    version: '3.1.0'
+  });
 });
+
+async function shutdown(signal: string) {
+  logger.info('server_shutdown_started', { signal });
+
+  server.close(async () => {
+    try {
+      await prisma.$disconnect();
+    } catch {
+      /* already disconnected */
+    }
+
+    logger.info('server_shutdown_completed');
+    process.exit(0);
+  });
+
+  /*
+   * Force-exit if connections refuse to drain.
+   */
+  setTimeout(() => process.exit(1), 10_000).unref();
+}
+
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));
