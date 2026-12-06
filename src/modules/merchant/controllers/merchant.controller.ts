@@ -142,7 +142,10 @@ export const getProfile = async (req: AuthRequest, res: Response) => {
       });
     }
 
-    return res.json({ success: true, data: merchant });
+    // S5: the password hash never leaves the server.
+    const { passwordHash, ...safeMerchant } = merchant;
+
+    return res.json({ success: true, data: safeMerchant });
   } catch (error) {
     console.error('[MERCHANT_PROFILE_ERROR]', error);
     return res.status(500).json({ success: false, error: { message: 'Erro interno.' } });
