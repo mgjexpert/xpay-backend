@@ -68,7 +68,12 @@ async function main() {
       storeCode,
       name: 'Main Store',
       status: 'active',
-      currency: 'EUR'
+      currency: 'EUR',
+      // Default routing: card payments through the platform Stripe vault
+      // (the vault is only seeded when STRIPE_SECRET_KEY is set).
+      routingRules: process.env.STRIPE_SECRET_KEY
+        ? ({ card: 'stripe_platform' } as object)
+        : undefined
     }
   });
 

@@ -9,6 +9,7 @@ router.get('/profile', merchant.getProfile);
 router.get('/stores', merchant.getStores);
 router.post('/stores', merchant.createStore);
 router.get('/stores/:id', merchant.getStore);
+router.put('/stores/:id', merchant.updateStore);
 
 // Backward-compatible endpoints used by the current app.xpayments.digital client.
 // The controller verifies that :merchantId matches the authenticated merchant.

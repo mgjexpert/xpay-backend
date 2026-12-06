@@ -1,4 +1,5 @@
 import { Response } from 'express';
+import { safeQueryRaw } from '../../../core/utils/safe-query';
 import { Prisma } from '@prisma/client';
 
 import prisma from '../../../core/prisma';
@@ -102,7 +103,7 @@ export const getFinanceOverview = async (
 
   try {
     const salesRows =
-      await prisma.$queryRaw<DatabaseRow[]>(
+      await safeQueryRaw<DatabaseRow>(
         Prisma.sql`
           SELECT
             COUNT(*) FILTER (
@@ -118,7 +119,7 @@ export const getFinanceOverview = async (
             ) AS today_count,
 
             COALESCE(
-              SUM(amount) FILTER (
+              SUM(amount / 100.0) FILTER (
                 WHERE
                   (
                     created_at
@@ -163,7 +164,7 @@ export const getFinanceOverview = async (
             ) AS week_count,
 
             COALESCE(
-              SUM(amount) FILTER (
+              SUM(amount / 100.0) FILTER (
                 WHERE
                   (
                     created_at
@@ -210,7 +211,7 @@ export const getFinanceOverview = async (
             ) AS month_count,
 
             COALESCE(
-              SUM(amount) FILTER (
+              SUM(amount / 100.0) FILTER (
                 WHERE
                   (
                     created_at
@@ -246,7 +247,7 @@ export const getFinanceOverview = async (
             COUNT(*) AS all_time_count,
 
             COALESCE(
-              SUM(amount),
+              SUM(amount / 100.0),
               0
             ) AS all_time_gross,
 
@@ -271,7 +272,7 @@ export const getFinanceOverview = async (
       );
 
     const walletRows =
-      await prisma.$queryRaw<DatabaseRow[]>(
+      await safeQueryRaw<DatabaseRow>(
         Prisma.sql`
           SELECT
             id,
@@ -306,18 +307,18 @@ export const getFinanceOverview = async (
       );
 
     const payoutRows =
-      await prisma.$queryRaw<DatabaseRow[]>(
+      await safeQueryRaw<DatabaseRow>(
         Prisma.sql`
           SELECT
             COALESCE(
-              SUM(amount) FILTER (
+              SUM(amount / 100.0) FILTER (
                 WHERE status = 'paid'
               ),
               0
             ) AS paid,
 
             COALESCE(
-              SUM(amount) FILTER (
+              SUM(amount / 100.0) FILTER (
                 WHERE status IN (
                   'scheduled',
                   'processing'
@@ -348,7 +349,7 @@ export const getFinanceOverview = async (
       );
 
     const nextReleaseRows =
-      await prisma.$queryRaw<DatabaseRow[]>(
+      await safeQueryRaw<DatabaseRow>(
         Prisma.sql`
           WITH first_release AS (
             SELECT
@@ -617,7 +618,7 @@ export const getFinanceStores = async (
 
   try {
     const rows =
-      await prisma.$queryRaw<DatabaseRow[]>(
+      await safeQueryRaw<DatabaseRow>(
         Prisma.sql`
           WITH transaction_totals AS (
             SELECT
@@ -626,7 +627,7 @@ export const getFinanceStores = async (
               COUNT(*) AS transaction_count,
 
               COALESCE(
-                SUM(amount),
+                SUM(amount / 100.0),
                 0
               ) AS gross,
 
@@ -664,7 +665,7 @@ export const getFinanceStores = async (
               store_id,
 
               COALESCE(
-                SUM(amount) FILTER (
+                SUM(amount / 100.0) FILTER (
                   WHERE
                     direction = 'in'
                     AND type = 'payment'
@@ -674,7 +675,7 @@ export const getFinanceStores = async (
               ) AS pending,
 
               COALESCE(
-                SUM(amount) FILTER (
+                SUM(amount / 100.0) FILTER (
                   WHERE
                     direction = 'in'
                     AND type = 'payment'
@@ -684,7 +685,7 @@ export const getFinanceStores = async (
               ) AS released,
 
               COALESCE(
-                SUM(amount) FILTER (
+                SUM(amount / 100.0) FILTER (
                   WHERE
                     direction = 'in'
                     AND type = 'payment'
@@ -695,7 +696,7 @@ export const getFinanceStores = async (
               ) AS reconciliation_hold,
 
               COALESCE(
-                SUM(amount) FILTER (
+                SUM(amount / 100.0) FILTER (
                   WHERE
                     direction = 'hold'
                     AND type =
@@ -961,7 +962,7 @@ export const getFinanceReleases = async (
 
   try {
     const rows =
-      await prisma.$queryRaw<DatabaseRow[]>(
+      await safeQueryRaw<DatabaseRow>(
         Prisma.sql`
           SELECT
             COALESCE(

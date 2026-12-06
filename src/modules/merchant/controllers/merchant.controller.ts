@@ -364,3 +364,141 @@ export const getStore = async (req: AuthRequest, res: Response) => {
     return res.status(500).json({ success: false, error: { message: 'Erro interno.' } });
   }
 };
+
+/*
+ * Store configuration update (whitelisted fields, ownership enforced).
+ *
+ * routingRules drives both payment-method exposure on the checkout and
+ * provider routing on the payment engine, e.g.:
+ *   { "card": "stripe_platform", "_config": { "primaryColor": "#0F62FE" } }
+ * Non-"_config" keys must map a supported method code to an active
+ * vault provider of this merchant.
+ */
+const KNOWN_METHOD_CODES = new Set([
+  'card', 'visa', 'mastercard', 'amex', 'pix', 'multibanco', 'mb_way',
+  'bizum', 'ideal', 'bancontact', 'blik', 'eps', 'klarna', 'amazon_pay'
+]);
+
+export const updateStore = async (req: AuthRequest, res: Response) => {
+  try {
+    const merchantId = authorizeMerchantPath(req, res);
+    if (!merchantId) return;
+
+    const rawId = (req.params as any).id;
+    const storeId = Array.isArray(rawId) ? String(rawId[0]) : String(rawId ?? '');
+
+    const existing = await prisma.store.findFirst({
+      where: { id: storeId, merchantId },
+      select: { id: true, routingRules: true }
+    });
+
+    if (!existing) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Loja não encontrada.' }
+      });
+    }
+
+    const data: Record<string, unknown> = {};
+
+    if (req.body?.name !== undefined) {
+      const name = String(req.body.name ?? '').trim();
+      if (name.length < 2 || name.length > 120) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_NAME', message: 'Nome da Store inválido.' }
+        });
+      }
+      data.name = name;
+    }
+
+    if (req.body?.status !== undefined) {
+      const status = String(req.body.status ?? '').trim().toLowerCase();
+      if (!['draft', 'active', 'paused'].includes(status)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_STATUS', message: 'Estado inválido (draft|active|paused).' }
+        });
+      }
+      data.status = status;
+    }
+
+    if (req.body?.domain !== undefined) {
+      data.domain = String(req.body.domain ?? '').trim() || null;
+    }
+
+    if (req.body?.theme !== undefined) {
+      data.theme = String(req.body.theme ?? 'light').toLowerCase() === 'dark' ? 'dark' : 'light';
+    }
+
+    if (req.body?.logoUrl !== undefined) {
+      const logoUrlInput = String(req.body.logoUrl ?? '').trim();
+      const logoUrl = validOptionalUrl(logoUrlInput);
+      if (logoUrlInput && !logoUrl) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_LOGO_URL', message: 'URL de logótipo inválida.' }
+        });
+      }
+      data.logoUrl = logoUrl;
+    }
+
+    if (req.body?.routingRules !== undefined) {
+      const input = req.body.routingRules;
+
+      if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_ROUTING_RULES', message: 'routingRules deve ser um objeto.' }
+        });
+      }
+
+      // Method keys must be known codes; every routed provider must be an
+      // active vault owned by this merchant.
+      const activeProviders = new Set(
+        (
+          await prisma.gatewayVault.findMany({
+            where: { merchantId, isActive: true },
+            select: { provider: true }
+          })
+        ).map(v => v.provider.toLowerCase())
+      );
+
+      for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+        if (key === '_config') continue;
+
+        if (!KNOWN_METHOD_CODES.has(key)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'UNKNOWN_METHOD', message: `Método desconhecido: ${key}` }
+          });
+        }
+
+        const provider = String(value ?? '').trim();
+
+        if (!provider || !activeProviders.has(provider.toLowerCase())) {
+          return res.status(400).json({
+            success: false,
+            error: {
+              code: 'PROVIDER_NOT_ACTIVE',
+              message: `Provedor "${provider}" não está ativo para este merchant (${key}).`
+            }
+          });
+        }
+      }
+
+      data.routingRules = input as Prisma.InputJsonObject;
+    }
+
+    const updated = await prisma.store.update({
+      where: { id: existing.id },
+      data,
+      select: { id: true, storeCode: true, name: true, status: true, routingRules: true }
+    });
+
+    return res.json({ success: true, data: updated });
+  } catch (error) {
+    console.error('[MERCHANT_STORE_UPDATE_ERROR]', error);
+    return res.status(500).json({ success: false, error: { message: 'Erro interno.' } });
+  }
+};

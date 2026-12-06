@@ -1,4 +1,5 @@
 import { Response } from 'express';
+import { safeQueryRaw } from '../../../core/utils/safe-query';
 import { Prisma } from '@prisma/client';
 import prisma from '../../../core/prisma';
 import { AuthRequest } from '../../../middleware/auth.middleware';
@@ -71,7 +72,7 @@ export const getTreasuryOverview = async (
         }
       }),
 
-      prisma.$queryRaw<PhysicalWalletRow[]>(
+      safeQueryRaw<PhysicalWalletRow>(
         Prisma.sql`
           SELECT
             id,

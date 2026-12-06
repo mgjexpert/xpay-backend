@@ -34,7 +34,7 @@ export const dispatchMerchantWebhook = async (transactionId: string, eventType: 
     // Se a loja tiver um secret, assina o payload para segurança deles
     if (activeWebhook.secret) {
       const signature = crypto.createHmac('sha256', activeWebhook.secret).update(payloadString).digest('hex');
-      headers['x-nexflowx-signature'] = signature;
+      headers['x-xpay-signature'] = signature;
     }
 
     // Dispara via fetch nativo do Node.js 20. Retry apenas em falha transitória
