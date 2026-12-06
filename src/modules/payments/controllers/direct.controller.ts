@@ -7,10 +7,11 @@ import {
   PrismaClient
 } from '@prisma/client';
 
-import Stripe from 'stripe';
 
 import { hashApiKey } from '../../../core/utils/api-key';
+import { env } from '../../../core/env';
 import { tryDecryptCredentials } from '../../../core/utils/vault-crypto';
+import { createStripeClient } from '../../../core/utils/stripe-client';
 
 const prisma = new PrismaClient();
 
@@ -615,26 +616,26 @@ export const processDirectCharge =
       }
 
       const stripeClient =
-        new Stripe(
-          stripeSecretKey,
-          {
-            apiVersion:
-              '2026-06-24.dahlia' as any
-          }
+        createStripeClient(
+          stripeSecretKey
         );
 
+      /*
+       * `payment_method_types` was REMOVED from PaymentIntent create
+       * in recent Stripe API versions — the dashboard-configured
+       * automatic payment methods replace it. Method-specific
+       * payment_method_data blocks below still drive the chosen method.
+       */
       const stripePayload: any = {
         amount: amountInCents,
         currency:
           currencyUpper.toLowerCase(),
-        payment_method_types: [
-          rawMethod
-        ],
         metadata: {
           xpay_transaction_id:
             transaction.id,
           merchant_reference:
-            merchantReference
+            merchantReference,
+          xpay_method: rawMethod
         }
       };
 
@@ -680,13 +681,13 @@ export const processDirectCharge =
         stripePayload.return_url =
           String(
             metadata.return_url ??
-              'https://xpayments.digital/callback'
+              `${env.checkoutBaseUrl || 'http://localhost:3000'}/callback`
           );
       }
 
       const idempotencyKey =
         [
-          'xpayments',
+          'xpay',
           store.id,
           merchantReference,
           rawMethod

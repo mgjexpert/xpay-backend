@@ -1,6 +1,6 @@
 import { PrismaClient } from '@prisma/client';
-import Stripe from 'stripe';
 import { decryptCredentials } from '../../../core/utils/vault-crypto';
+import { createStripeClient } from '../../../core/utils/stripe-client';
 
 const prisma = new PrismaClient();
 
@@ -78,7 +78,7 @@ export const executePayment = async (data: {
             throw new Error('Credenciais Stripe inválidas no gateway vault.');
         }
 
-        const stripeClient = new Stripe(secretKey, { apiVersion: '2026-06-24.dahlia' as any });
+        const stripeClient = createStripeClient(secretKey);
 
         if (transaction.providerId) {
             const paymentIntent = await stripeClient.paymentIntents.retrieve(transaction.providerId);
@@ -90,33 +90,20 @@ export const executePayment = async (data: {
             };
         }
 
-        const methodMapping: Record<string, string[]> = {
-            card: ['card'],
-            visa: ['card'],
-            mastercard: ['card'],
-            amex: ['card'],
-            pix: ['pix'],
-            multibanco: ['multibanco'],
-            mb_way: ['mb_way'], // CORRIGIDO
-            mbway: ['mb_way'],  // CORRIGIDO
-            bizum: ['bizum'],
-            ideal: ['ideal'],
-            bancontact: ['bancontact'],
-            blik: ['blik'],
-            eps: ['eps'],
-            klarna: ['klarna'],
-            amazon_pay: ['amazon_pay']
-        };
-
-        const paymentMethodTypes = methodMapping[data.paymentMethod.toLowerCase()] || ['card'];
-
+        /*
+         * NOTE: `payment_method_types` was REMOVED from PaymentIntent
+         * create in recent Stripe API versions (dashboard-configured
+         * automatic payment methods replace it). The chosen method is
+         * recorded on the transaction; Stripe decides availability from
+         * the account's dashboard configuration.
+         */
         const stripePayload: any = {
             amount: data.amount,
             currency: data.currency.toLowerCase(),
-            payment_method_types: paymentMethodTypes,
             metadata: {
                 xpay_transaction_id: transaction.id,
                 xpay_reference: data.merchantReference,
+                xpay_method: data.paymentMethod,
                 ...(data.metadata || {})
             }
         };
