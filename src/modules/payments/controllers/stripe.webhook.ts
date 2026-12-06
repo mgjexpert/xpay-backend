@@ -12,6 +12,7 @@ import {
   dispatchMerchantWebhook
 } from '../../../core/utils/webhook-dispatcher';
 import { logger } from '../../../core/utils/logger';
+import { tryDecryptCredentials } from '../../../core/utils/vault-crypto';
 
 const prisma = new PrismaClient();
 
@@ -87,7 +88,7 @@ const sanitizePaymentIntent = (
     xpayTransactionId:
       paymentIntent
         ?.metadata
-        ?.nexflowx_transaction_id ??
+        ?.xpay_transaction_id ??
       null,
     merchantReference:
       paymentIntent
@@ -148,15 +149,19 @@ async function collectCandidateSecrets(): Promise<
         }
       },
       select: {
-        credentials: true
+        credentialsCipher: true
       }
     }
   );
 
   for (const vault of vaults) {
-    const secret =
-      (vault.credentials as any)
-        ?.webhookSecret;
+    const credentials =
+      tryDecryptCredentials(
+        vault.credentialsCipher
+      );
+
+    const secret = credentials
+      ?.webhookSecret;
 
     if (
       typeof secret === 'string' &&
@@ -277,7 +282,7 @@ export const handleStripeWebhook =
       const transactionId =
         paymentIntent
           ?.metadata
-          ?.nexflowx_transaction_id;
+          ?.xpay_transaction_id;
 
       if (!transactionId) {
         logger.info(

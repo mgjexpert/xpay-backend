@@ -3,6 +3,7 @@ import { Response } from 'express';
 
 import prisma from '../../../core/prisma';
 import { AuthRequest } from '../../../middleware/auth.middleware';
+import { hashApiKey } from '../../../core/utils/api-key';
 
 const getMerchantId = (req: AuthRequest): string | null =>
   req.user?.id ? String(req.user.id) : null;
@@ -90,22 +91,18 @@ export const revealApiKey = async (req: AuthRequest, res: Response) => {
     if (!apiKey) return notFound(res, 'api key');
 
     protectSecretResponse(res);
-    logSecretOperation('api_key_reveal', merchantId, apiKey.id);
+    logSecretOperation('api_key_reveal_blocked', merchantId, apiKey.id);
 
-    return res.status(200).json({
-      success: true,
-      data: {
-        id: apiKey.id,
-        storeId: apiKey.storeId,
-        storeName: apiKey.store.name,
-        storeCode: apiKey.store.storeCode,
-        name: apiKey.name,
-        environment: apiKey.environment,
-        scopes: apiKey.scopes,
-        fullKey: apiKey.key,
-        keyPreview: `${apiKey.key.slice(0, 12)}••••${apiKey.key.slice(-4)}`,
-        lastUsedAt: apiKey.lastUsedAt?.toISOString() ?? null,
-        createdAt: apiKey.createdAt.toISOString()
+    /*
+     * S7 remediation: keys are stored as SHA-256 hashes (show-once at
+     * creation). Re-revealing the full key is impossible by design.
+     */
+    return res.status(409).json({
+      success: false,
+      error: {
+        code: 'KEY_NOT_REVEALABLE',
+        message:
+          'A chave completa só é exibida uma vez, na criação. Gere uma nova chave se precisar do valor.'
       }
     });
   } catch (error) {
@@ -155,7 +152,9 @@ export const rotateApiKey = async (req: AuthRequest, res: Response) => {
     const rotated = await prisma.apiKey.update({
       where: { id: current.id },
       data: {
-        key: fullKey,
+        // S7: hash at rest; the new full key is returned once, here.
+        keyHash: hashApiKey(fullKey),
+        keyPrefix: fullKey.slice(0, 12),
         lastUsedAt: null
       }
     });

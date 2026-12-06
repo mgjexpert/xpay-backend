@@ -133,7 +133,8 @@ CREATE TABLE "api_keys" (
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),
     "store_id" UUID NOT NULL,
     "name" TEXT NOT NULL,
-    "key" TEXT NOT NULL,
+    "key_hash" TEXT NOT NULL,
+    "key_prefix" TEXT NOT NULL,
     "scopes" TEXT[],
     "environment" TEXT NOT NULL DEFAULT 'test',
     "last_used_at" TIMESTAMPTZ,
@@ -182,7 +183,7 @@ CREATE TABLE "gateway_vaults" (
     "merchant_id" UUID NOT NULL,
     "store_id" UUID,
     "provider" TEXT NOT NULL,
-    "credentials" JSONB NOT NULL,
+    "credentials_cipher" TEXT NOT NULL,
     "is_active" BOOLEAN NOT NULL DEFAULT true,
     "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -214,7 +215,7 @@ CREATE INDEX "transactions_created_at_idx" ON "transactions"("created_at" DESC);
 CREATE UNIQUE INDEX "stores_store_code_key" ON "stores"("store_code");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "api_keys_key_key" ON "api_keys"("key");
+CREATE UNIQUE INDEX "api_keys_key_hash_key" ON "api_keys"("key_hash");
 
 -- AddForeignKey
 ALTER TABLE "wallets" ADD CONSTRAINT "wallets_merchant_id_fkey" FOREIGN KEY ("merchant_id") REFERENCES "merchants"("id") ON DELETE CASCADE ON UPDATE CASCADE;

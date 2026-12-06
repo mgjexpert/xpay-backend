@@ -3,6 +3,7 @@ import { Response } from 'express';
 
 import prisma from '../../../core/prisma';
 import { AuthRequest } from '../../../middleware/auth.middleware';
+import { hashApiKey } from '../../../core/utils/api-key';
 
 const getMerchantId = (req: AuthRequest): string | null =>
   req.user?.id ? String(req.user.id) : null;
@@ -40,7 +41,7 @@ const formatApiKey = (apiKey: any) => ({
   storeName: apiKey.store.name,
   storeCode: apiKey.store.storeCode,
   name: apiKey.name,
-  keyPreview: `${apiKey.key.slice(0, 12)}••••${apiKey.key.slice(-4)}`,
+  keyPreview: `${apiKey.keyPrefix}••••`,
   scopes: apiKey.scopes,
   environment: apiKey.environment,
   lastUsedAt: apiKey.lastUsedAt?.toISOString() ?? null,
@@ -192,7 +193,10 @@ export const createApiKey = async (
       data: {
         storeId: store.id,
         name,
-        key: fullKey,
+        // S7: only the SHA-256 hash is persisted; the full key is
+        // returned exactly once, in THIS response.
+        keyHash: hashApiKey(fullKey),
+        keyPrefix: fullKey.slice(0, 12),
         scopes,
         environment
       }

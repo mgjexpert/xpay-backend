@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import Stripe from 'stripe';
+import { decryptCredentials } from '../../../core/utils/vault-crypto';
 
 const prisma = new PrismaClient();
 
@@ -70,8 +71,14 @@ export const executePayment = async (data: {
     }
 
     if (gatewayVault.provider.toLowerCase().startsWith('stripe')) {
-        const credentials: any = gatewayVault.credentials;
-        const stripeClient = new Stripe(credentials.secretKey, { apiVersion: '2026-06-24.dahlia' as any });
+        const credentials = decryptCredentials(gatewayVault.credentialsCipher);
+        const secretKey = String(credentials.secretKey ?? '').trim();
+
+        if (!secretKey) {
+            throw new Error('Credenciais Stripe inválidas no gateway vault.');
+        }
+
+        const stripeClient = new Stripe(secretKey, { apiVersion: '2026-06-24.dahlia' as any });
 
         if (transaction.providerId) {
             const paymentIntent = await stripeClient.paymentIntents.retrieve(transaction.providerId);
@@ -108,8 +115,8 @@ export const executePayment = async (data: {
             currency: data.currency.toLowerCase(),
             payment_method_types: paymentMethodTypes,
             metadata: {
-                nexflowx_transaction_id: transaction.id,
-                nexor_reference: data.merchantReference,
+                xpay_transaction_id: transaction.id,
+                xpay_reference: data.merchantReference,
                 ...(data.metadata || {})
             }
         };

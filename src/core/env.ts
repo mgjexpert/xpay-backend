@@ -92,6 +92,42 @@ export const env = {
   checkoutBaseUrl: optional('CHECKOUT_BASE_URL', '') as string,
 
   /*
+   * AES-256-GCM master key (64 hex chars / 32 bytes) used to encrypt
+   * gateway vault credentials at rest. Required in production.
+   * Generate with: openssl rand -hex 32
+   */
+  encryptionMasterKey: (() => {
+    const key = optional('ENCRYPTION_MASTER_KEY', '') as string;
+
+    if (key && !/^[0-9a-fA-F]{64}$/.test(key)) {
+      console.error(
+        JSON.stringify({
+          level: 'fatal',
+          event: 'env_invalid_encryption_key',
+          hint: 'ENCRYPTION_MASTER_KEY must be 64 hex characters. Generate one with: openssl rand -hex 32'
+        })
+      );
+
+      process.exit(1);
+    }
+
+    if (production && !key) {
+      console.error(
+        JSON.stringify({
+          level: 'fatal',
+          event: 'env_missing_required',
+          variable: 'ENCRYPTION_MASTER_KEY',
+          hint: 'Gateway vault credentials cannot be stored safely without it. Generate with: openssl rand -hex 32'
+        })
+      );
+
+      process.exit(1);
+    }
+
+    return key;
+  })(),
+
+  /*
    * Comma-separated CORS origin whitelist. Empty means allow all
    * (development convenience — a warning is logged in production).
    */

@@ -1,79 +1,83 @@
 /*
- * Clean-install seed.
+ * XPAY first-boot seed (clean install).
  *
- * Creates the minimum entities the MVP needs to trade:
- *   1 merchant (admin) + EUR wallet
- *   1 active store with card routing
- *   1 store API key (printed once, never stored in plaintext logs afterwards)
- *   1 Stripe gateway vault when test credentials are provided
+ * Creates, idempotently:
+ *   1. The admin merchant (SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD)
+ *   2. The main store (SEED_STORE_CODE, default "main")
+ *   3. A EUR wallet for the merchant
+ *   4. The platform Stripe vault (encrypted) from STRIPE_* env vars
  *
- * Safe to re-run: upserts by natural keys, never destroys data.
- *
- * Usage:
- *   SEED_ADMIN_EMAIL=... SEED_ADMIN_PASSWORD=... \
- *   STRIPE_SECRET_KEY=sk_test_... STRIPE_PUBLIC_KEY=pk_test_... \
- *   STRIPE_WEBHOOK_SECRET=whsec_... \
- *   npx tsx prisma/seed.ts
+ * Safe to re-run: every step upserts or skips when the record exists.
+ * Never prints secrets. Run with: npm run db:seed
  */
 
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
-import crypto from 'crypto';
+import { encryptCredentials } from '../src/core/utils/vault-crypto';
 
 const prisma = new PrismaClient();
 
-function requiredEnv(name: string): string {
-  const value = process.env[name];
+async function main() {
+  const adminEmail = (process.env.SEED_ADMIN_EMAIL ?? '').trim().toLowerCase();
+  const adminPassword = (process.env.SEED_ADMIN_PASSWORD ?? '').trim();
+  const storeCode = (process.env.SEED_STORE_CODE ?? 'main').trim().toLowerCase();
 
-  if (!value || !value.trim()) {
-    console.error(
-      JSON.stringify({
-        level: 'fatal',
-        event: 'seed_env_missing',
-        variable: name
-      })
+  if (!adminEmail || !adminPassword) {
+    throw new Error(
+      'SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD must be set (see .env.example).'
     );
-
-    process.exit(1);
   }
 
-  return value.trim();
-}
+  if (adminPassword.length < 10) {
+    throw new Error('SEED_ADMIN_PASSWORD must be at least 10 characters.');
+  }
 
-async function main() {
-  const adminEmail = requiredEnv('SEED_ADMIN_EMAIL').toLowerCase();
-  const adminPassword = requiredEnv('SEED_ADMIN_PASSWORD');
-  const storeCode = process.env.SEED_STORE_CODE?.trim() || 'main';
-
-  const stripeSecretKey = process.env.STRIPE_SECRET_KEY?.trim() || '';
-  const stripePublicKey =
-    process.env.STRIPE_PUBLIC_KEY?.trim() ||
-    process.env.STRIPE_PUBLISHABLE_KEY?.trim() ||
-    '';
-  const stripeWebhookSecret =
-    process.env.STRIPE_WEBHOOK_SECRET?.trim() || '';
+  if (!process.env.ENCRYPTION_MASTER_KEY) {
+    throw new Error(
+      'ENCRYPTION_MASTER_KEY must be set (openssl rand -hex 32) — vault credentials are encrypted at rest.'
+    );
+  }
 
   /*
-   * 1. Merchant (admin).
+   * 1. Admin merchant (status active — first merchant is the platform owner).
    */
+  const passwordHash = await bcrypt.hash(adminPassword, 12);
+
   const merchant = await prisma.merchant.upsert({
     where: { email: adminEmail },
-    update: {},
+    update: {}, // never overwrite an existing merchant from a seed re-run
     create: {
       email: adminEmail,
       name: 'XPAY Admin',
-      company: 'XPAY',
+      passwordHash,
       status: 'active',
-      kycStatus: 'approved',
-      tier: 'TIER_A_ENTERPRISE',
-      passwordHash: await bcrypt.hash(adminPassword, 10)
+      tier: 'TIER_A_PLATFORM'
     }
   });
 
+  console.log(`[seed] merchant ready: ${merchant.email}`);
+
   /*
-   * 2. EUR wallet.
+   * 2. Main store.
    */
-  await prisma.wallet.upsert({
+  const store = await prisma.store.upsert({
+    where: { storeCode },
+    update: {},
+    create: {
+      merchantId: merchant.id,
+      storeCode,
+      name: 'Main Store',
+      status: 'active',
+      currency: 'EUR'
+    }
+  });
+
+  console.log(`[seed] store ready: ${store.storeCode}`);
+
+  /*
+   * 3. EUR wallet.
+   */
+  const wallet = await prisma.wallet.upsert({
     where: {
       merchantId_currency: {
         merchantId: merchant.id,
@@ -84,127 +88,67 @@ async function main() {
     create: {
       merchantId: merchant.id,
       currency: 'EUR',
-      label: 'Conta Principal (EUR)',
+      label: 'Main EUR wallet',
       type: 'fiat'
     }
   });
 
-  /*
-   * 3. Store.
-   */
-  const store = await prisma.store.upsert({
-    where: { storeCode },
-    update: {
-      status: 'active'
-    },
-    create: {
-      merchantId: merchant.id,
-      storeCode,
-      name: 'Main Store',
-      status: 'active',
-      currency: 'EUR'
-    }
-  });
+  console.log(`[seed] wallet ready: ${wallet.currency}`);
 
   /*
-   * 4. Stripe gateway vault (fresh test credentials only).
+   * 4. Platform Stripe vault — encrypted at rest, credentials taken
+   *      from the environment (TEST keys only). Optional: skipped
+   *      silently when STRIPE_SECRET_KEY is not set.
    */
-  if (stripeSecretKey) {
+  const secretKey = (process.env.STRIPE_SECRET_KEY ?? '').trim();
+  const publicKey = (process.env.STRIPE_PUBLIC_KEY ?? '').trim();
+  const webhookSecret = (process.env.STRIPE_WEBHOOK_SECRET ?? '').trim();
+
+  if (secretKey) {
+    if (!secretKey.startsWith('sk_test_')) {
+      throw new Error(
+        'Refusing to seed a non sk_test_ Stripe key. This platform runs in sandbox mode.'
+      );
+    }
+
     const existingVault = await prisma.gatewayVault.findFirst({
       where: {
         merchantId: merchant.id,
-        provider: 'stripe'
-      }
+        storeId: store.id,
+        provider: 'stripe_platform'
+      },
+      select: { id: true }
     });
 
-    const credentials = {
-      secretKey: stripeSecretKey,
-      publicKey: stripePublicKey,
-      ...(stripeWebhookSecret
-        ? { webhookSecret: stripeWebhookSecret }
-        : {})
-    };
-
     if (existingVault) {
-      await prisma.gatewayVault.update({
-        where: { id: existingVault.id },
-        data: { credentials, isActive: true }
-      });
+      console.log('[seed] stripe vault already present (kept as-is)');
     } else {
       await prisma.gatewayVault.create({
         data: {
           merchantId: merchant.id,
           storeId: store.id,
-          provider: 'stripe',
-          credentials,
+          provider: 'stripe_platform',
+          credentialsCipher: encryptCredentials({
+            secretKey,
+            publicKey,
+            webhookSecret
+          }),
           isActive: true
         }
       });
+
+      console.log('[seed] stripe platform vault created (encrypted)');
     }
-  }
-
-  /*
-   * 5. Routing: card -> stripe.
-   */
-  const routingRules: any = {
-    ...(store.routingRules as object),
-    card: 'stripe'
-  };
-
-  await prisma.store.update({
-    where: { id: store.id },
-    data: { routingRules }
-  });
-
-  /*
-   * 6. API key. Regenerates only when none exists for the store.
-   */
-  const existingKey = await prisma.apiKey.findFirst({
-    where: { storeId: store.id }
-  });
-
-  let apiKey: string;
-
-  if (existingKey) {
-    apiKey = existingKey.key;
   } else {
-    apiKey = `sk_test_xpay_${crypto.randomBytes(24).toString('hex')}`;
-
-    await prisma.apiKey.create({
-      data: {
-        storeId: store.id,
-        name: 'Default key (seeded)',
-        key: apiKey,
-        scopes: ['checkout', 'payments', 'transactions'],
-        environment: 'test'
-      }
-    });
+    console.log('[seed] STRIPE_SECRET_KEY not set — vault seeding skipped');
   }
 
-  console.log(
-    JSON.stringify(
-      {
-        level: 'info',
-        event: 'seed_completed',
-        merchantId: merchant.id,
-        storeId: store.id,
-        storeCode: store.storeCode,
-        stripeVaultConfigured: Boolean(stripeSecretKey),
-        apiKey
-      },
-      null,
-      2
-    )
-  );
-
-  console.log(
-    '\nStore this API key now — it is shown once per seed run:\n' + apiKey
-  );
+  console.log('[seed] done');
 }
 
 main()
   .catch(error => {
-    console.error(error);
+    console.error('[seed] failed:', error.message);
     process.exit(1);
   })
   .finally(() => prisma.$disconnect());

@@ -1,7 +1,6 @@
 {
   "name": "xpayments-backend-v3",
   "version": "1.0.0",
-  "main": "index.js",
   "scripts": {
     "dev": "tsx watch src/core/app.ts",
     "build": "tsc",
@@ -10,7 +9,7 @@
     "prisma:push": "prisma db push",
     "db:migrate:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "tsx scripts/test-smoke.ts"
   },
   "keywords": [],
   "author": "",

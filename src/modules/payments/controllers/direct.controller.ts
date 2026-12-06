@@ -9,6 +9,9 @@ import {
 
 import Stripe from 'stripe';
 
+import { hashApiKey } from '../../../core/utils/api-key';
+import { tryDecryptCredentials } from '../../../core/utils/vault-crypto';
+
 const prisma = new PrismaClient();
 
 const normalizePaymentMethod = (
@@ -230,7 +233,7 @@ export const processDirectCharge =
       const keyRecord =
         await prisma.apiKey.findUnique({
           where: {
-            key: apiKey
+            keyHash: hashApiKey(apiKey)
           },
           include: {
             store: true
@@ -488,7 +491,9 @@ export const processDirectCharge =
       }
 
       const credentials =
-        gatewayVault.credentials as any;
+        tryDecryptCredentials(
+          gatewayVault.credentialsCipher
+        );
 
       const stripeSecretKey =
         String(
@@ -626,7 +631,7 @@ export const processDirectCharge =
           rawMethod
         ],
         metadata: {
-          nexflowx_transaction_id:
+          xpay_transaction_id:
             transaction.id,
           merchant_reference:
             merchantReference
@@ -938,7 +943,7 @@ export const getDirectTransactionStatus =
 
       const keyRecord =
         await prisma.apiKey.findUnique({
-          where: { key: apiKey },
+          where: { keyHash: hashApiKey(apiKey) },
           include: { store: true }
         });
 

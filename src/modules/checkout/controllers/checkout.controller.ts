@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { executePayment } from '../../payments/services/payment.service';
 import crypto from 'crypto';
 import { env } from '../../../core/env';
+import { resolveApiKey } from '../../../core/utils/api-key';
 
 const prisma = new PrismaClient();
 
@@ -25,18 +26,10 @@ const PAYMENT_LABELS: Record<string, string> = {
 export const createSession = async (req: Request, res: Response) => {
   try {
     const { amount, currency = 'EUR', reference, customerEmail, metadata } = req.body;
-    const apiKey = req.headers.authorization?.replace('Bearer ', '') || req.headers['x-api-key'] as string;
 
-    if (!apiKey) {
-      return res.status(401).json({ success: false, message: 'API Key não fornecida.' });
-    }
+    const keyRecord = await resolveApiKey(req);
 
-    const keyRecord = await prisma.apiKey.findUnique({
-      where: { key: apiKey },
-      include: { store: true }
-    });
-
-    if (!keyRecord || keyRecord.store.status !== 'active') {
+    if (!keyRecord) {
       return res.status(401).json({ success: false, message: 'Acesso negado.' });
     }
 
