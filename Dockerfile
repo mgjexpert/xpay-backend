@@ -11,12 +11,18 @@ RUN npm run build
 # Stage 2: Production
 FROM node:20-slim
 WORKDIR /app
-# Instalar dependências necessárias para o Prisma no alpine/slim
+# Prisma engine requirements
 RUN apt-get update && apt-get install -y openssl && rm -rf /var/lib/apt/lists/*
+ENV NODE_ENV=production
+ENV PORT=8084
 COPY --from=builder /app/package*.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/prisma ./prisma
-
-EXPOSE 3001
+# Non-root runtime user
+RUN chown -R node:node /app
+USER node
+EXPOSE 8084
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8084)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node", "dist/core/app.js"]

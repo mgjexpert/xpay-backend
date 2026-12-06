@@ -6,12 +6,22 @@ import {
 import {
   PrismaClient
 } from '@prisma/client';
+import Stripe from 'stripe';
 
 import {
   dispatchMerchantWebhook
 } from '../../../core/utils/webhook-dispatcher';
+import { logger } from '../../../core/utils/logger';
 
 const prisma = new PrismaClient();
+
+/*
+ * Instance used exclusively for webhook signature verification —
+ * constructEvent is local cryptography and never calls the API.
+ */
+const stripeCrypto = new Stripe('sk_verification_only', {
+  apiVersion: '2026-06-24.dahlia' as Stripe.LatestApiVersion
+});
 
 const supportedEvents = new Set([
   'payment_intent.succeeded',
@@ -74,7 +84,7 @@ const sanitizePaymentIntent = (
       ?.message ??
     null,
   metadata: {
-    nexflowxTransactionId:
+    xpayTransactionId:
       paymentIntent
         ?.metadata
         ?.nexflowx_transaction_id ??
@@ -108,16 +118,148 @@ const mapEventStatus = (
   }
 };
 
+/*
+ * Collects every signing secret that may own this event:
+ * the platform secret (env) plus the webhookSecret stored in each
+ * active Stripe gateway vault (per-merchant accounts).
+ */
+async function collectCandidateSecrets(): Promise<
+  string[]
+> {
+  const secrets: string[] = [];
+
+  const platformSecret =
+    process.env.STRIPE_WEBHOOK_SECRET;
+
+  if (
+    platformSecret &&
+    platformSecret.trim()
+  ) {
+    secrets.push(platformSecret.trim());
+  }
+
+  const vaults = await prisma.gatewayVault.findMany(
+    {
+      where: {
+        isActive: true,
+        provider: {
+          contains: 'stripe',
+          mode: 'insensitive'
+        }
+      },
+      select: {
+        credentials: true
+      }
+    }
+  );
+
+  for (const vault of vaults) {
+    const secret =
+      (vault.credentials as any)
+        ?.webhookSecret;
+
+    if (
+      typeof secret === 'string' &&
+      secret.trim()
+    ) {
+      secrets.push(secret.trim());
+    }
+  }
+
+  return [...new Set(secrets)];
+}
+
 export const handleStripeWebhook =
   async (
     req: Request,
     res: Response
   ) => {
     try {
-      const event = req.body;
+      const signature = req.headers[
+        'stripe-signature'
+      ] as string | undefined;
+
+      const rawBody = Buffer.isBuffer(
+        req.body
+      )
+        ? (req.body as Buffer)
+        : Buffer.from(
+            JSON.stringify(req.body ?? {})
+          );
+
+      if (!signature) {
+        logger.warn(
+          'stripe_webhook_rejected',
+          {
+            reason: 'missing_signature_header'
+          }
+        );
+
+        return res.status(400).json({
+          received: false,
+          error: 'missing_signature_header'
+        });
+      }
+
+      /*
+       * Signature verification. An event is accepted only when it
+       * validates against a configured secret. No unverified event
+       * ever reaches financial state.
+       */
+      const candidateSecrets =
+        await collectCandidateSecrets();
 
       if (
-        !event ||
+        candidateSecrets.length === 0
+      ) {
+        logger.error(
+          'stripe_webhook_rejected',
+          {
+            reason:
+              'no_signing_secret_configured',
+            hint: 'Set STRIPE_WEBHOOK_SECRET (platform) or store webhookSecret in the Stripe gateway vault.'
+          }
+        );
+
+        return res.status(400).json({
+          received: false,
+          error:
+            'no_signing_secret_configured'
+        });
+      }
+
+      let event: Stripe.Event | null =
+        null;
+
+      for (const secret of candidateSecrets) {
+        try {
+          event = stripeCrypto.webhooks.constructEvent(
+            rawBody,
+            signature,
+            secret
+          );
+
+          break;
+        } catch {
+          /* try next candidate secret */
+        }
+      }
+
+      if (!event) {
+        logger.warn(
+          'stripe_webhook_rejected',
+          {
+            reason: 'invalid_signature'
+          }
+        );
+
+        return res.status(400).json({
+          received: false,
+          error: 'invalid_signature'
+        });
+      }
+
+      if (
         !supportedEvents.has(
           String(event.type)
         )
@@ -128,8 +270,9 @@ export const handleStripeWebhook =
         });
       }
 
-      const paymentIntent =
-        event.data?.object;
+      const paymentIntent = (
+        event.data as any
+      )?.object;
 
       const transactionId =
         paymentIntent
@@ -137,15 +280,19 @@ export const handleStripeWebhook =
           ?.nexflowx_transaction_id;
 
       if (!transactionId) {
-        console.log(
-          '⚠️ [STRIPE WEBHOOK] Ignorado: sem nexflowx_transaction_id.'
+        logger.info(
+          'stripe_webhook_ignored',
+          {
+            reason:
+              'transaction_id_missing',
+            eventId: event.id
+          }
         );
 
         return res.status(200).json({
           received: true,
           ignored: true,
-          reason:
-            'transaction_id_missing'
+          reason: 'transaction_id_missing'
         });
       }
 
@@ -158,20 +305,23 @@ export const handleStripeWebhook =
 
       if (!transaction) {
         /*
-         * Retornamos 200 para evitar retries
-         * infinitos de um objeto que não
-         * pertence a esta base.
+         * 200 avoids infinite retries for an
+         * object that does not belong to this
+         * installation.
          */
-        console.warn(
-          '[STRIPE WEBHOOK] Transação não encontrada:',
-          transactionId
+        logger.warn(
+          'stripe_webhook_ignored',
+          {
+            reason: 'transaction_not_found',
+            transactionId,
+            eventId: event.id
+          }
         );
 
         return res.status(200).json({
           received: true,
           ignored: true,
-          reason:
-            'transaction_not_found'
+          reason: 'transaction_not_found'
         });
       }
 
@@ -183,8 +333,15 @@ export const handleStripeWebhook =
           paymentIntent
         );
 
-      const amountNum =
-        Number(transaction.amount);
+      /*
+       * Unit contract: transactions.amount is stored in MINOR
+       * units (cents) — both the checkout and the S2S charge paths
+       * create transactions with Stripe-style integer cents.
+       * Wallets and movements operate in MAJOR units, so convert
+       * once, here, before any financial arithmetic.
+       */
+      const amountMajor =
+        Number(transaction.amount) / 100;
 
       const feeRate = 0.02;
 
@@ -192,7 +349,7 @@ export const handleStripeWebhook =
         newStatus === 'succeeded'
           ? Number(
               (
-                amountNum *
+                amountMajor *
                 feeRate
               ).toFixed(2)
             )
@@ -202,7 +359,7 @@ export const handleStripeWebhook =
         newStatus === 'succeeded'
           ? Number(
               (
-                amountNum -
+                amountMajor -
                 totalFee
               ).toFixed(2)
             )
@@ -218,11 +375,10 @@ export const handleStripeWebhook =
           await prisma.$transaction(
             async tx => {
               /*
-               * Claim atómico.
-               *
-               * Apenas uma execução consegue
-               * mudar uma transação ainda não
-               * succeeded para succeeded.
+               * Atomic claim: only one execution can
+               * move a not-yet-succeeded transaction
+               * to succeeded. Duplicate events are
+               * financially inert.
                */
               const claim =
                 await tx.transaction.updateMany({
@@ -243,13 +399,15 @@ export const handleStripeWebhook =
                 });
 
               /*
-               * Checkout sessions are the public, provider-neutral status
-               * surface used by the hosted/embedded checkout and merchants.
-               * Keep them aligned with the transaction in the same DB tx.
+               * Checkout sessions are the public, provider-neutral
+               * status surface used by the hosted/embedded checkout
+               * and merchants. Keep them aligned with the transaction
+               * in the same DB tx.
                */
               await tx.checkoutSession.updateMany({
                 where: {
-                  reference: transaction.reference,
+                  reference:
+                    transaction.reference,
                   status: {
                     not: 'succeeded'
                   }
@@ -266,8 +424,7 @@ export const handleStripeWebhook =
               }
 
               const currencyUpper =
-                transaction.currency
-                  .toUpperCase();
+                transaction.currency.toUpperCase();
 
               const wallet =
                 await tx.wallet.upsert({
@@ -324,7 +481,7 @@ export const handleStripeWebhook =
                     eventId:
                       event.id ?? null,
                     grossAmount:
-                      amountNum,
+                      amountMajor,
                     fee:
                       totalFee,
                     netAmount
@@ -337,9 +494,8 @@ export const handleStripeWebhook =
           );
       } else {
         /*
-         * Nunca permitir que um evento
-         * tardio de failure/canceled
-         * reverta uma transação succeeded.
+         * Never let a late failure/canceled
+         * event revert a succeeded transaction.
          */
         await prisma.$transaction(async tx => {
           await tx.transaction.updateMany({
@@ -350,8 +506,7 @@ export const handleStripeWebhook =
               }
             },
             data: {
-              status:
-                newStatus,
+              status: newStatus,
               providerId:
                 paymentIntent.id,
               fee: 0,
@@ -362,7 +517,8 @@ export const handleStripeWebhook =
 
           await tx.checkoutSession.updateMany({
             where: {
-              reference: transaction.reference,
+              reference:
+                transaction.reference,
               status: {
                 not: 'succeeded'
               }
@@ -375,10 +531,8 @@ export const handleStripeWebhook =
       }
 
       /*
-       * Envia a notificação externa mesmo
-       * quando o evento é repetido.
-       *
-       * O Merchant deve deduplicar por
+       * Merchant notification is sent even for
+       * repeated events. Merchants deduplicate by
        * transaction + event type.
        */
       try {
@@ -388,30 +542,36 @@ export const handleStripeWebhook =
           safeResponse
         );
       } catch (dispatchError) {
-        console.error(
-          '[MERCHANT_WEBHOOK_DISPATCH_ERROR]',
-          dispatchError
+        logger.error(
+          'merchant_webhook_dispatch_failed',
+          {
+            transactionId:
+              transaction.id,
+            error:
+              dispatchError instanceof
+              Error
+                ? dispatchError.message
+                : String(
+                    dispatchError
+                  )
+          }
         );
 
         /*
-         * O processamento Stripe já foi
-         * concluído. Não devolvemos 500 para
-         * evitar duplicação financeira.
+         * Stripe processing already completed.
+         * Never return 500 here — that would
+         * duplicate financial effects.
          */
       }
 
-      console.log(
-        '[STRIPE WEBHOOK PROCESSED]',
+      logger.info(
+        'stripe_webhook_processed',
         {
-          eventId:
-            event.id ?? null,
-          eventType:
-            event.type,
+          eventId: event.id ?? null,
+          eventType: event.type,
           transactionId,
-          providerId:
-            paymentIntent.id,
-          status:
-            newStatus,
+          providerId: paymentIntent.id,
+          status: newStatus,
           financialProcessingDone
         }
       );
@@ -419,20 +579,23 @@ export const handleStripeWebhook =
       return res.status(200).json({
         received: true,
         transactionId,
-        status:
-          newStatus,
+        status: newStatus,
         financialProcessingDone
       });
     } catch (error) {
-      console.error(
-        '[STRIPE WEBHOOK FATAL ERROR]',
-        error
+      logger.error(
+        'stripe_webhook_fatal_error',
+        {
+          error:
+            error instanceof Error
+              ? error.message
+              : String(error)
+        }
       );
 
       return res.status(500).json({
         received: false,
-        error:
-          'internal_server_error'
+        error: 'internal_server_error'
       });
     }
   };

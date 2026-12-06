@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { executePayment } from '../../payments/services/payment.service';
 import crypto from 'crypto';
+import { env } from '../../../core/env';
 
 const prisma = new PrismaClient();
 
@@ -41,7 +42,14 @@ export const createSession = async (req: Request, res: Response) => {
 
     const amountInEur = Number(amount) / 100;
     const sessionId = crypto.randomUUID();
-    const checkoutUrl = `https://checkout.xpayments.digital/pay/${sessionId}`;
+
+    /*
+     * Payment links point at the checkout application. The base URL
+     * comes from the environment (CHECKOUT_BASE_URL) so every
+     * installation builds its own links.
+     */
+    const checkoutBaseUrl = env.checkoutBaseUrl.replace(/\/+$/, '');
+    const checkoutUrl = `${checkoutBaseUrl}/pay/${sessionId}`;
 
     const session = await prisma.checkoutSession.create({
       data: {
@@ -65,6 +73,7 @@ export const createSession = async (req: Request, res: Response) => {
         sessionId: session.id,
         checkoutUrl: session.checkoutUrl,
         storeCode: keyRecord.store.storeCode,
+        reference: session.reference,
         expiresAt: session.expiresAt.toISOString()
       }
     });

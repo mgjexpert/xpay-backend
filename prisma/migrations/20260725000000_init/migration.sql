@@ -40,7 +40,7 @@ CREATE TABLE "wallet_movements" (
     "type" TEXT NOT NULL,
     "direction" TEXT NOT NULL,
     "amount" DECIMAL(18,2) NOT NULL,
-    "status" TEXT NOT NULL DEFAULT 'completed',
+    "status" TEXT NOT NULL DEFAULT 'em_transito',
     "reference" TEXT,
     "metadata" JSONB,
     "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -52,6 +52,9 @@ CREATE TABLE "wallet_movements" (
 CREATE TABLE "transactions" (
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),
     "merchant_id" UUID NOT NULL,
+    "store_id" UUID,
+    "gateway_vault_id" UUID,
+    "provider_id" TEXT,
     "reference" TEXT NOT NULL,
     "customer" TEXT,
     "customer_email" TEXT,
@@ -65,6 +68,9 @@ CREATE TABLE "transactions" (
     "risk_score" INTEGER NOT NULL DEFAULT 0,
     "fee" DECIMAL(18,2),
     "metadata" JSONB,
+    "raw_request" JSONB,
+    "raw_response" JSONB,
+    "webhook_sent_log" JSONB,
     "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "transactions_pkey" PRIMARY KEY ("id")
@@ -108,11 +114,15 @@ CREATE TABLE "products" (
 CREATE TABLE "stores" (
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),
     "merchant_id" UUID NOT NULL,
+    "store_code" TEXT NOT NULL,
     "name" TEXT NOT NULL,
     "domain" TEXT,
     "status" TEXT NOT NULL DEFAULT 'draft',
     "revenue" DECIMAL(18,2) NOT NULL DEFAULT 0.00,
     "currency" TEXT NOT NULL DEFAULT 'EUR',
+    "routing_rules" JSONB,
+    "logo_url" TEXT,
+    "theme" TEXT NOT NULL DEFAULT 'light',
     "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "stores_pkey" PRIMARY KEY ("id")
@@ -121,11 +131,9 @@ CREATE TABLE "stores" (
 -- CreateTable
 CREATE TABLE "api_keys" (
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),
-    "merchant_id" UUID NOT NULL,
+    "store_id" UUID NOT NULL,
     "name" TEXT NOT NULL,
-    "prefix" TEXT,
-    "last_four" TEXT,
-    "hash" TEXT NOT NULL,
+    "key" TEXT NOT NULL,
     "scopes" TEXT[],
     "environment" TEXT NOT NULL DEFAULT 'test',
     "last_used_at" TIMESTAMPTZ,
@@ -137,7 +145,7 @@ CREATE TABLE "api_keys" (
 -- CreateTable
 CREATE TABLE "webhooks" (
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),
-    "merchant_id" UUID NOT NULL,
+    "store_id" UUID NOT NULL,
     "url" TEXT NOT NULL,
     "events" TEXT[],
     "status" TEXT NOT NULL DEFAULT 'active',
@@ -156,6 +164,7 @@ CREATE TABLE "checkout_sessions" (
     "store_id" UUID NOT NULL,
     "gateway_vault_id" UUID,
     "amount" DECIMAL(18,2) NOT NULL,
+    "checkout_url" TEXT,
     "currency" TEXT NOT NULL DEFAULT 'EUR',
     "status" TEXT NOT NULL DEFAULT 'pending',
     "reference" TEXT,
@@ -193,10 +202,19 @@ CREATE UNIQUE INDEX "transactions_reference_key" ON "transactions"("reference");
 CREATE INDEX "transactions_merchant_id_idx" ON "transactions"("merchant_id");
 
 -- CreateIndex
+CREATE INDEX "transactions_store_id_idx" ON "transactions"("store_id");
+
+-- CreateIndex
 CREATE INDEX "transactions_status_idx" ON "transactions"("status");
 
 -- CreateIndex
 CREATE INDEX "transactions_created_at_idx" ON "transactions"("created_at" DESC);
+
+-- CreateIndex
+CREATE UNIQUE INDEX "stores_store_code_key" ON "stores"("store_code");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "api_keys_key_key" ON "api_keys"("key");
 
 -- AddForeignKey
 ALTER TABLE "wallets" ADD CONSTRAINT "wallets_merchant_id_fkey" FOREIGN KEY ("merchant_id") REFERENCES "merchants"("id") ON DELETE CASCADE ON UPDATE CASCADE;
@@ -208,6 +226,12 @@ ALTER TABLE "wallet_movements" ADD CONSTRAINT "wallet_movements_wallet_id_fkey" 
 ALTER TABLE "transactions" ADD CONSTRAINT "transactions_merchant_id_fkey" FOREIGN KEY ("merchant_id") REFERENCES "merchants"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "transactions" ADD CONSTRAINT "transactions_store_id_fkey" FOREIGN KEY ("store_id") REFERENCES "stores"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "transactions" ADD CONSTRAINT "transactions_gateway_vault_id_fkey" FOREIGN KEY ("gateway_vault_id") REFERENCES "gateway_vaults"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "customers" ADD CONSTRAINT "customers_merchant_id_fkey" FOREIGN KEY ("merchant_id") REFERENCES "merchants"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
@@ -217,10 +241,10 @@ ALTER TABLE "products" ADD CONSTRAINT "products_merchant_id_fkey" FOREIGN KEY ("
 ALTER TABLE "stores" ADD CONSTRAINT "stores_merchant_id_fkey" FOREIGN KEY ("merchant_id") REFERENCES "merchants"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "api_keys" ADD CONSTRAINT "api_keys_merchant_id_fkey" FOREIGN KEY ("merchant_id") REFERENCES "merchants"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "api_keys" ADD CONSTRAINT "api_keys_store_id_fkey" FOREIGN KEY ("store_id") REFERENCES "stores"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "webhooks" ADD CONSTRAINT "webhooks_merchant_id_fkey" FOREIGN KEY ("merchant_id") REFERENCES "merchants"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "webhooks" ADD CONSTRAINT "webhooks_store_id_fkey" FOREIGN KEY ("store_id") REFERENCES "stores"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "checkout_sessions" ADD CONSTRAINT "checkout_sessions_merchant_id_fkey" FOREIGN KEY ("merchant_id") REFERENCES "merchants"("id") ON DELETE CASCADE ON UPDATE CASCADE;
@@ -236,3 +260,4 @@ ALTER TABLE "gateway_vaults" ADD CONSTRAINT "gateway_vaults_merchant_id_fkey" FO
 
 -- AddForeignKey
 ALTER TABLE "gateway_vaults" ADD CONSTRAINT "gateway_vaults_store_id_fkey" FOREIGN KEY ("store_id") REFERENCES "stores"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
