@@ -102,7 +102,7 @@ async function main() {
 
   /*
    * 4. Platform Stripe vault — encrypted at rest, credentials taken
-   *      from the environment (TEST keys only). Optional: skipped
+   *      from the environment (sk_test_ or sk_live_). Optional: skipped
    *      silently when STRIPE_SECRET_KEY is not set.
    */
   const secretKey = (process.env.STRIPE_SECRET_KEY ?? '').trim();
@@ -110,9 +110,9 @@ async function main() {
   const webhookSecret = (process.env.STRIPE_WEBHOOK_SECRET ?? '').trim();
 
   if (secretKey) {
-    if (!secretKey.startsWith('sk_test_')) {
+    if (!secretKey.startsWith('sk_test_') && !secretKey.startsWith('sk_live_')) {
       throw new Error(
-        'Refusing to seed a non sk_test_ Stripe key. This platform runs in sandbox mode.'
+        'Refusing to seed an invalid Stripe key. Expected sk_test_ or sk_live_ prefix.'
       );
     }
 
