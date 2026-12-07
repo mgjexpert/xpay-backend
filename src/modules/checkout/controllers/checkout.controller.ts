@@ -72,6 +72,12 @@ export const createSession = async (req: Request, res: Response) => {
       });
     }
 
+    const storeMeta = await prisma.store.findUnique({
+      where: { id: keyRecord.store.id },
+      select: { routingRules: true }
+    });
+    const enabledPaymentMethods = extractEnabledPaymentMethods(storeMeta?.routingRules);
+
     const idempotencyKey = String(req.headers['idempotency-key'] ?? '').trim();
     const resolvedReference = String(reference ?? '').trim() || (idempotencyKey ? `IDEM-${idempotencyKey}` : `CHK-${Date.now()}`);
 
@@ -95,7 +101,7 @@ export const createSession = async (req: Request, res: Response) => {
             storeCode: keyRecord.store.storeCode,
             reference: existing.reference,
             expiresAt: existing.expiresAt.toISOString(),
-            paymentMethods: extractEnabledPaymentMethods(keyRecord.store.routingRules)
+            paymentMethods: enabledPaymentMethods
           }
         });
       }
@@ -130,7 +136,7 @@ export const createSession = async (req: Request, res: Response) => {
         storeCode: keyRecord.store.storeCode,
         reference: session.reference,
         expiresAt: session.expiresAt.toISOString(),
-        paymentMethods: extractEnabledPaymentMethods(keyRecord.store.routingRules)
+        paymentMethods: enabledPaymentMethods
       }
     });
   } catch (error) {
