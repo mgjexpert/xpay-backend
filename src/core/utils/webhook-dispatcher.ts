@@ -16,7 +16,7 @@ export const dispatchMerchantWebhook = async (transactionId: string, eventType: 
     const activeWebhook = transaction.store.webhooks.find(w => w.status === 'active');
     if (!activeWebhook || !activeWebhook.url) return false;
 
-    // Constrói o payload padronizado do XPayments
+    // Constrói o payload padronizado do XPay
     const payload = {
       event: eventType,
       transaction_id: transaction.id,

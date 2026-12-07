@@ -3,10 +3,28 @@ import prisma from '../../../core/prisma';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { env } from '../../../core/env';
+import { resolveMerchantRole } from '../../../middleware/auth.middleware';
 
 const JWT_SECRET = env.jwtSecret;
 const TOKEN_TTL = '24h';
 interface AuthRequest extends Request { user?: any; }
+
+const serializeMerchant = (merchant: {
+  id: string;
+  name: string;
+  email: string;
+  tier?: string | null;
+  status?: string | null;
+  kycStatus?: string | null;
+}) => ({
+  id: merchant.id,
+  name: merchant.name,
+  email: merchant.email,
+  role: resolveMerchantRole(merchant.tier),
+  tier: merchant.tier ?? 'TIER_C_STANDARD',
+  status: merchant.status ?? 'active',
+  kycStatus: merchant.kycStatus ?? 'not_submitted'
+});
 
 export const login = async (req: Request, res: Response) => {
   try {
@@ -17,17 +35,14 @@ export const login = async (req: Request, res: Response) => {
       return res.status(401).json({ success: false, error: { code: 'UNAUTHORIZED', message: 'Credenciais inválidas' } });
     }
 
-    const token = jwt.sign({ id: merchant.id, role: 'merchant' }, JWT_SECRET, { expiresIn: TOKEN_TTL });
+    const role = resolveMerchantRole(merchant.tier);
+    const token = jwt.sign({ id: merchant.id, role }, JWT_SECRET, { expiresIn: TOKEN_TTL });
 
     res.status(200).json({ 
       success: true, 
       data: {
         token,
-        merchant: {
-          id: merchant.id,
-          name: merchant.name,
-          email: merchant.email
-        }
+        merchant: serializeMerchant(merchant)
       } 
     });
   } catch (error: any) {
@@ -64,17 +79,14 @@ export const refresh = async (req: Request, res: Response) => {
       return res.status(401).json({ success: false, error: { code: 'UNAUTHORIZED', message: 'Comerciante não encontrado.' } });
     }
 
-    const token = jwt.sign({ id: merchant.id, role: 'merchant' }, JWT_SECRET, { expiresIn: TOKEN_TTL });
+    const role = resolveMerchantRole(merchant.tier);
+    const token = jwt.sign({ id: merchant.id, role }, JWT_SECRET, { expiresIn: TOKEN_TTL });
 
     res.status(200).json({
       success: true,
       data: {
         token,
-        merchant: {
-          id: merchant.id,
-          name: merchant.name,
-          email: merchant.email
-        }
+        merchant: serializeMerchant(merchant)
       }
     });
   } catch (error: any) {
@@ -101,17 +113,14 @@ export const register = async (req: Request, res: Response) => {
       return newMerchant;
     });
 
-    const token = jwt.sign({ id: merchant.id, role: 'merchant' }, JWT_SECRET, { expiresIn: TOKEN_TTL });
+    const role = resolveMerchantRole(merchant.tier);
+    const token = jwt.sign({ id: merchant.id, role }, JWT_SECRET, { expiresIn: TOKEN_TTL });
     
     res.status(201).json({ 
       success: true, 
       data: {
         token,
-        merchant: {
-          id: merchant.id,
-          name: merchant.name,
-          email: merchant.email
-        }
+        merchant: serializeMerchant(merchant)
       } 
     });
   } catch (error: any) {
@@ -127,11 +136,7 @@ export const me = async (req: AuthRequest, res: Response) => {
     res.status(200).json({ 
       success: true, 
       data: {
-        merchant: {
-          id: merchant.id,
-          name: merchant.name,
-          email: merchant.email
-        }
+        merchant: serializeMerchant(merchant)
       } 
     });
   } catch (error: any) {

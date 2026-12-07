@@ -6,7 +6,7 @@ import jwt from 'jsonwebtoken';
 import prisma from '../../../core/prisma';
 
 const RESET_TTL = '30m';
-const RESET_ISSUER = 'xpayments.digital';
+const RESET_ISSUER = 'xpay.expert';
 const RESET_AUDIENCE = 'password-reset';
 
 const getJwtSecret = (): string => {
@@ -19,8 +19,10 @@ const passwordFingerprint = (passwordHash: string) =>
   crypto.createHash('sha256').update(passwordHash).digest('hex').slice(0, 32);
 
 const publicAppUrl = () => {
-  const configured = String(process.env.XPAYMENTS_APP_URL ?? 'https://xpayments.digital').trim();
-  return configured || 'https://xpayments.digital';
+  const configured = String(
+    process.env.XPAYMENTS_APP_URL ?? process.env.XPAY_APP_URL ?? 'https://app.xpay.expert'
+  ).trim();
+  return configured || 'https://app.xpay.expert';
 };
 
 const buildResetUrl = (token: string) => {
@@ -56,11 +58,11 @@ const sendPasswordResetEmail = async (
       body: JSON.stringify({
         from,
         to: [email],
-        subject: 'Redefinir palavra-passe XPayments',
+        subject: 'Redefinir palavra-passe XPay',
         text: [
           `Olá ${merchantName || 'Merchant'},`,
           '',
-          'Recebemos um pedido para redefinir a palavra-passe da sua conta XPayments.',
+          'Recebemos um pedido para redefinir a palavra-passe da sua conta XPay.',
           'Abra o link abaixo. O link expira em 30 minutos:',
           resetUrl,
           '',

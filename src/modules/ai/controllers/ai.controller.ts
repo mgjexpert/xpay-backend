@@ -339,8 +339,8 @@ export const chat = async (
       },
 
       support: {
-        telegram: '@XPayments_Manager',
-        email: 'contact@xpayments.digital',
+        telegram: '@XPay_Manager',
+        email: 'contact@xpay.expert',
         whatsapp: '+55 62 99288-7416'
       }
     });

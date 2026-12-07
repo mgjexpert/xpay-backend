@@ -275,10 +275,10 @@ export const sendXpIAChat = async (
             Accept: 'application/json',
             'HTTP-Referer':
               process.env.OPENROUTER_SITE_URL?.trim() ||
-              'https://xpayments.digital',
+              'https://xpay.expert',
             'X-OpenRouter-Title':
               process.env.OPENROUTER_APP_TITLE?.trim() ||
-              'XPayments XpIA'
+              'XPay XpIA'
           },
 
           body: JSON.stringify(requestBody),

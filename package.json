@@ -1,5 +1,5 @@
 {
-  "name": "xpayments-backend-v3",
+  "name": "xpay-backend",
   "version": "1.0.0",
   "scripts": {
     "dev": "tsx watch src/core/app.ts",

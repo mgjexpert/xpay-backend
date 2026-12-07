@@ -48,7 +48,7 @@ async function main() {
     update: {}, // never overwrite an existing merchant from a seed re-run
     create: {
       email: adminEmail,
-      name: 'XPAY Admin',
+      name: 'XPay Admin',
       passwordHash,
       status: 'active',
       tier: 'TIER_A_PLATFORM'
