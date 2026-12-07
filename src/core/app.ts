@@ -30,6 +30,11 @@ import developerRoutes from '../modules/developer/routes/developer.routes';
 import adminRoutes from '../modules/admin/routes/admin.routes';
 
 import { authMiddleware } from '../middleware/auth.middleware';
+import {
+  checkoutRateLimiter,
+  paymentsRateLimiter,
+  publicAiRateLimiter
+} from '../middleware/rate-limit.middleware';
 import { processSettlements } from './jobs/settlement.job';
 import { handleStripeWebhook } from '../modules/payments/controllers/stripe.webhook';
 import { env } from './env';
@@ -181,8 +186,8 @@ app.get('/api/health', async (req, res) => {
 */
 
 app.use('/api/v1/auth', authRoutes);
-app.use('/api/v1/checkout', checkoutRoutes);
-app.use('/api/v1/payments', paymentRoutes);
+app.use('/api/v1/checkout', checkoutRateLimiter, checkoutRoutes);
+app.use('/api/v1/payments', paymentsRateLimiter, paymentRoutes);
 
 /*
 |--------------------------------------------------------------------------
@@ -194,7 +199,7 @@ app.use('/api/v1/payments', paymentRoutes);
 |
 */
 
-app.use('/api/v1/ai', aiRoutes);
+app.use('/api/v1/ai', publicAiRateLimiter, aiRoutes);
 
 /*
 |--------------------------------------------------------------------------

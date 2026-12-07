@@ -16,9 +16,10 @@ model Merchant {
   company      String?
   tier         String   @default("TIER_C_STANDARD")
   status       String   @default("pending")
-  kycStatus    String   @default("not_submitted") @map("kyc_status")
-  riskScore    Int      @default(0) @map("risk_score")
-  passwordHash String   @map("password_hash")
+  kycStatus          String   @default("not_submitted") @map("kyc_status")
+  riskScore          Int      @default(0) @map("risk_score")
+  mustChangePassword Boolean  @default(false) @map("must_change_password")
+  passwordHash       String   @map("password_hash")
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 
