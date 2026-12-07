@@ -16,6 +16,7 @@ const serializeMerchant = (merchant: {
   tier?: string | null;
   status?: string | null;
   kycStatus?: string | null;
+  mustChangePassword?: boolean | null;
 }) => ({
   id: merchant.id,
   name: merchant.name,
@@ -23,7 +24,8 @@ const serializeMerchant = (merchant: {
   role: resolveMerchantRole(merchant.tier),
   tier: merchant.tier ?? 'TIER_C_STANDARD',
   status: merchant.status ?? 'active',
-  kycStatus: merchant.kycStatus ?? 'not_submitted'
+  kycStatus: merchant.kycStatus ?? 'not_submitted',
+  mustChangePassword: Boolean(merchant.mustChangePassword)
 });
 
 export const login = async (req: Request, res: Response) => {
@@ -141,6 +143,67 @@ export const me = async (req: AuthRequest, res: Response) => {
     });
   } catch (error: any) {
     res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message } });
+  }
+};
+
+export const changePassword = async (req: AuthRequest, res: Response) => {
+  try {
+    const merchantId = req.user?.id;
+    if (!merchantId) {
+      return res.status(401).json({ success: false, error: { code: 'UNAUTHORIZED', message: 'Não autenticado.' } });
+    }
+
+    const currentPassword = String(req.body?.currentPassword ?? '');
+    const newPassword = String(req.body?.newPassword ?? '');
+
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'BAD_REQUEST', message: 'Palavra-passe atual e nova palavra-passe são obrigatórias.' }
+      });
+    }
+
+    if (newPassword.length < 10 || newPassword.length > 128) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_PASSWORD', message: 'A nova palavra-passe deve ter entre 10 e 128 caracteres.' }
+      });
+    }
+
+    if (currentPassword === newPassword) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'SAME_PASSWORD', message: 'A nova palavra-passe deve ser diferente da atual.' }
+      });
+    }
+
+    const merchant = await prisma.merchant.findUnique({ where: { id: merchantId } });
+    if (!merchant || !(await bcrypt.compare(currentPassword, merchant.passwordHash))) {
+      return res.status(401).json({
+        success: false,
+        error: { code: 'INVALID_CURRENT_PASSWORD', message: 'Palavra-passe atual incorreta.' }
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+    const updated = await prisma.merchant.update({
+      where: { id: merchant.id },
+      data: { passwordHash, mustChangePassword: false }
+    });
+
+    const role = resolveMerchantRole(updated.tier);
+    const token = jwt.sign({ id: updated.id, role }, JWT_SECRET, { expiresIn: TOKEN_TTL });
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        token,
+        merchant: serializeMerchant(updated),
+        message: 'Palavra-passe atualizada com sucesso.'
+      }
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message } });
   }
 };
 

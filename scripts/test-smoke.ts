@@ -32,6 +32,7 @@ import {
   redactVault
 } from '../src/core/utils/vault-crypto';
 import { hashApiKey, extractApiKey } from '../src/core/utils/api-key';
+import { createRateLimiter } from '../src/middleware/rate-limit.middleware';
 
 let passed = 0;
 let failed = 0;
@@ -204,6 +205,47 @@ async function main() {
       'webhook must use constructEvent for signature verification'
     );
     assert.ok(webhookSource.includes('credentialsCipher'), 'webhook must read encrypted vault credentials');
+  });
+
+  await test('T9 rate limiter enforces 429 and Retry-After header', () => {
+    const limiter = createRateLimiter({ windowMs: 60_000, max: 2, keyPrefix: 'test-rl' });
+    const req = { ip: '198.51.100.10' } as any;
+    const makeRes = () => {
+      const headers: Record<string, string> = {};
+      let statusCode = 200;
+      let body: any = null;
+      return {
+        headers,
+        get statusCode() { return statusCode; },
+        get body() { return body; },
+        setHeader(k: string, v: string) { headers[k] = v; },
+        status(code: number) { statusCode = code; return this; },
+        json(payload: any) { body = payload; return this; }
+      };
+    };
+
+    let nextCalls = 0;
+    const next = () => { nextCalls += 1; };
+
+    limiter(req, makeRes() as any, next);
+    limiter(req, makeRes() as any, next);
+    assert.equal(nextCalls, 2, 'first two requests must pass');
+
+    const res3 = makeRes();
+    limiter(req, res3 as any, next);
+    assert.equal(nextCalls, 2, 'third request must be blocked');
+    assert.equal(res3.statusCode, 429, 'blocked request must return HTTP 429');
+    assert.ok(res3.headers['Retry-After'], 'Retry-After header must be set');
+    assert.equal(res3.body?.error?.code, 'RATE_LIMITED');
+  });
+
+  await test('T10 checkout enforces enabled routingRules & Stripe idempotencyKey', async () => {
+    const fs = await import('fs');
+    const checkoutSrc = await fs.promises.readFile('src/modules/checkout/controllers/checkout.controller.ts', 'utf-8');
+    const paymentSrc = await fs.promises.readFile('src/modules/payments/services/payment.service.ts', 'utf-8');
+    assert.ok(checkoutSrc.includes('METHOD_NOT_ENABLED'), 'checkout must reject disabled payment methods');
+    assert.ok(paymentSrc.includes('idempotencyKey'), 'payment service must pass idempotencyKey to Stripe');
+    assert.ok(paymentSrc.includes('multibanco_display_details'), 'payment service must extract Multibanco voucher details');
   });
 
   console.log(`\n${passed} passed, ${failed} failed\n`);
