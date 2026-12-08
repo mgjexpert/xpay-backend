@@ -1,7 +1,9 @@
-import { PrismaClient } from '@prisma/client';
+import prisma from '../prisma';
 import crypto from 'crypto';
 
-const prisma = new PrismaClient();
+export function signMerchantWebhookPayload(payloadString: string, secret: string): string {
+  return crypto.createHmac('sha256', secret).update(payloadString, 'utf8').digest('hex');
+}
 
 export const dispatchMerchantWebhook = async (transactionId: string, eventType: string, providerPayload: any) => {
   try {
@@ -16,12 +18,13 @@ export const dispatchMerchantWebhook = async (transactionId: string, eventType: 
     const activeWebhook = transaction.store.webhooks.find(w => w.status === 'active');
     if (!activeWebhook || !activeWebhook.url) return false;
 
-    // Constrói o payload padronizado do XPay
+    // Constrói o payload padronizado do XPay (compatível com e-com.casa e clientes XPay)
     const payload = {
       event: eventType,
       transaction_id: transaction.id,
-      reference: transaction.reference,
-      amount: Number(transaction.amount),
+      reference: transaction.providerId || transaction.reference,
+      merchant_reference: transaction.reference,
+      amount: Math.round(Number(transaction.amount)),
       currency: transaction.currency,
       status: transaction.status,
       method: transaction.method,
@@ -33,8 +36,9 @@ export const dispatchMerchantWebhook = async (transactionId: string, eventType: 
 
     // Se a loja tiver um secret, assina o payload para segurança deles
     if (activeWebhook.secret) {
-      const signature = crypto.createHmac('sha256', activeWebhook.secret).update(payloadString).digest('hex');
+      const signature = signMerchantWebhookPayload(payloadString, activeWebhook.secret);
       headers['x-xpay-signature'] = signature;
+      headers['x-nexflowx-signature'] = signature;
     }
 
     // Dispara via fetch nativo do Node.js 20. Retry apenas em falha transitória

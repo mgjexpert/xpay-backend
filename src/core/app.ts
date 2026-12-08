@@ -28,6 +28,7 @@ import gatewayRoutes from '../modules/gateway/routes/gateway.routes';
 import commerceRoutes from '../modules/commerce/routes/commerce.routes';
 import developerRoutes from '../modules/developer/routes/developer.routes';
 import adminRoutes from '../modules/admin/routes/admin.routes';
+import stripeCompatRoutes from '../modules/stripe-compat/routes/stripe-compat.routes';
 
 import { authMiddleware } from '../middleware/auth.middleware';
 import {
@@ -79,7 +80,7 @@ app.use(
 
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
 
-    allowedHeaders: ['Authorization', 'Content-Type', 'x-api-key', 'Accept']
+    allowedHeaders: ['Authorization', 'Content-Type', 'x-api-key', 'Accept', 'Idempotency-Key', 'Stripe-Version', 'X-Store-Id']
   })
 );
 
@@ -188,6 +189,18 @@ app.get('/api/health', async (req, res) => {
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/checkout', checkoutRateLimiter, checkoutRoutes);
 app.use('/api/v1/payments', paymentsRateLimiter, paymentRoutes);
+
+/*
+|--------------------------------------------------------------------------
+| STRIPE-COMPATIBLE S2S API (/api/stripe/v1)
+|--------------------------------------------------------------------------
+*/
+app.use(
+  '/api/stripe/v1',
+  paymentsRateLimiter,
+  express.urlencoded({ extended: true, limit: '256kb' }),
+  stripeCompatRoutes
+);
 
 /*
 |--------------------------------------------------------------------------
