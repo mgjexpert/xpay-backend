@@ -123,7 +123,7 @@ async function resolveStripeVault(tenant: ResolvedTenant) {
     orderBy: { createdAt: 'desc' }
   });
 
-  let vault =
+  let vault: (typeof merchantVaults)[number] | null =
     merchantVaults.find(v => v.storeId === tenant.storeId) ||
     merchantVaults[0] ||
     null;
@@ -440,10 +440,12 @@ export const updatePaymentIntent = async (req: Request, res: Response) => {
     await prisma.transaction.update({
       where: { id: tx.id },
       data: {
-        metadata: {
-          ...((tx.metadata as Record<string, unknown>) || {}),
-          ...incomingMetadata
-        },
+        metadata: JSON.parse(
+          JSON.stringify({
+            ...((tx.metadata as Record<string, unknown>) || {}),
+            ...incomingMetadata
+          })
+        ),
         rawResponse: JSON.parse(JSON.stringify(intent))
       }
     });
@@ -630,11 +632,13 @@ export const createRefund = async (req: Request, res: Response) => {
     await prisma.transaction.update({
       where: { id: tx.id },
       data: {
-        metadata: {
-          ...((tx.metadata as Record<string, unknown>) || {}),
-          lastRefundId: refund.id,
-          lastRefundStatus: refund.status
-        }
+        metadata: JSON.parse(
+          JSON.stringify({
+            ...((tx.metadata as Record<string, unknown>) || {}),
+            lastRefundId: refund.id,
+            lastRefundStatus: refund.status
+          })
+        )
       }
     });
 
