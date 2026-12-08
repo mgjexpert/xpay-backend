@@ -33,6 +33,7 @@ import {
 } from '../src/core/utils/vault-crypto';
 import { hashApiKey, extractApiKey } from '../src/core/utils/api-key';
 import { createRateLimiter } from '../src/middleware/rate-limit.middleware';
+import { signMerchantWebhookPayload } from '../src/core/utils/webhook-dispatcher';
 
 let passed = 0;
 let failed = 0;
@@ -246,6 +247,30 @@ async function main() {
     assert.ok(checkoutSrc.includes('METHOD_NOT_ENABLED'), 'checkout must reject disabled payment methods');
     assert.ok(paymentSrc.includes('idempotencyKey'), 'payment service must pass idempotencyKey to Stripe');
     assert.ok(paymentSrc.includes('multibanco_display_details'), 'payment service must extract Multibanco voucher details');
+  });
+
+  await test('T11 merchant webhook signing matches raw 64-char hex HMAC-SHA256', () => {
+    const secret = 'whsec_ecasa_test_secret_123';
+    const rawBody = JSON.stringify({ event: 'payment_intent.succeeded', reference: 'pi_123', amount: 1000 });
+    const sig = signMerchantWebhookPayload(rawBody, secret);
+    assert.match(sig, /^[0-9a-f]{64}$/, 'signature must be 64-char lowercase hex');
+    const expected = crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex');
+    assert.equal(sig, expected);
+  });
+
+  await test('T12 stripe-compat S2S module enforces API key auth, tenant isolation & form-encoding', async () => {
+    const fs = await import('fs');
+    const appSrc = await fs.promises.readFile('src/core/app.ts', 'utf-8');
+    const ctrlSrc = await fs.promises.readFile('src/modules/stripe-compat/controllers/stripe-compat.controller.ts', 'utf-8');
+    const dispatcherSrc = await fs.promises.readFile('src/core/utils/webhook-dispatcher.ts', 'utf-8');
+
+    assert.ok(appSrc.includes("'/api/stripe/v1'"), 'app.ts must mount /api/stripe/v1');
+    assert.ok(appSrc.includes('express.urlencoded({ extended: true'), '/api/stripe/v1 must parse form-encoded Stripe bodies');
+    assert.ok(ctrlSrc.includes('resolveApiKey(req)'), 'stripe-compat must authenticate via resolveApiKey');
+    assert.ok(ctrlSrc.includes('merchantId: tenant.merchantId'), 'stripe-compat must enforce merchantId tenant isolation');
+    assert.ok(ctrlSrc.includes('storeId: tenant.storeId'), 'stripe-compat must enforce storeId tenant isolation');
+    assert.ok(dispatcherSrc.includes("headers['x-nexflowx-signature']"), 'dispatcher must send x-nexflowx-signature');
+    assert.ok(dispatcherSrc.includes("headers['x-xpay-signature']"), 'dispatcher must send x-xpay-signature');
   });
 
   console.log(`\n${passed} passed, ${failed} failed\n`);

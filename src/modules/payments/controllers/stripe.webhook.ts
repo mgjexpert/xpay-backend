@@ -28,7 +28,8 @@ const supportedEvents = new Set([
   'payment_intent.succeeded',
   'payment_intent.payment_failed',
   'payment_intent.processing',
-  'payment_intent.canceled'
+  'payment_intent.canceled',
+  'charge.refunded'
 ]);
 
 const sanitizePaymentIntent = (
@@ -113,6 +114,9 @@ const mapEventStatus = (
 
     case 'payment_intent.canceled':
       return 'canceled';
+
+    case 'charge.refunded':
+      return 'refunded';
 
     default:
       return 'pending';
@@ -275,50 +279,41 @@ export const handleStripeWebhook =
         });
       }
 
-      const paymentIntent = (
+      const eventObject = (
         event.data as any
       )?.object;
 
-      const transactionId =
+      const paymentIntent = eventObject;
+
+      const metaTxId =
         paymentIntent
           ?.metadata
-          ?.xpay_transaction_id;
+          ?.xpay_transaction_id ??
+        paymentIntent
+          ?.metadata
+          ?.xpayments_transaction_id ??
+        null;
 
-      if (!transactionId) {
-        logger.info(
-          'stripe_webhook_ignored',
-          {
-            reason:
-              'transaction_id_missing',
-            eventId: event.id
-          }
-        );
+      const providerPiId =
+        event.type === 'charge.refunded'
+          ? (typeof eventObject?.payment_intent === 'string'
+              ? eventObject.payment_intent
+              : eventObject?.payment_intent?.id ?? null)
+          : (typeof eventObject?.id === 'string' ? eventObject.id : null);
 
-        return res.status(200).json({
-          received: true,
-          ignored: true,
-          reason: 'transaction_id_missing'
-        });
-      }
-
-      const transaction =
-        await prisma.transaction.findUnique({
-          where: {
-            id: transactionId
-          }
-        });
+      const transaction = metaTxId
+        ? await prisma.transaction.findUnique({ where: { id: String(metaTxId) } })
+        : providerPiId
+          ? await prisma.transaction.findFirst({ where: { providerId: String(providerPiId) } })
+          : null;
 
       if (!transaction) {
-        /*
-         * 200 avoids infinite retries for an
-         * object that does not belong to this
-         * installation.
-         */
         logger.warn(
           'stripe_webhook_ignored',
           {
-            reason: 'transaction_not_found',
-            transactionId,
+            reason: metaTxId ? 'transaction_not_found' : 'transaction_id_missing',
+            transactionId: metaTxId,
+            providerPiId,
             eventId: event.id
           }
         );
@@ -326,9 +321,11 @@ export const handleStripeWebhook =
         return res.status(200).json({
           received: true,
           ignored: true,
-          reason: 'transaction_not_found'
+          reason: metaTxId ? 'transaction_not_found' : 'transaction_id_missing'
         });
       }
+
+      const transactionId = transaction.id;
 
       const newStatus =
         mapEventStatus(event.type);
