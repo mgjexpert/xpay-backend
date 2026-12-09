@@ -5,6 +5,7 @@ import prisma from '../../../core/prisma';
 import { resolveMerchantRole } from '../../../middleware/auth.middleware';
 import { redactVault, tryDecryptCredentials } from '../../../core/utils/vault-crypto';
 import { hashApiKey } from '../../../core/utils/api-key';
+import { majorToMinor } from '../../../core/utils/currency-units';
 
 const ALLOWED_MERCHANT_STATUSES = new Set(['active', 'pending', 'suspended', 'blocked']);
 const ALLOWED_KYC_STATUSES = new Set(['not_submitted', 'pending', 'approved', 'rejected']);
@@ -119,7 +120,7 @@ export const getOverview = async (_req: Request, res: Response) => {
       canceled: 0
     };
 
-    let totalVolumeMinor = 0;
+    let totalVolume = 0;
     let totalFees = 0;
 
     for (const row of txByStatus) {
@@ -127,12 +128,12 @@ export const getOverview = async (_req: Request, res: Response) => {
       statusCounts.total += count;
       statusCounts[row.status] = (statusCounts[row.status] ?? 0) + count;
       if (row.status === 'succeeded') {
-        totalVolumeMinor += Number(row._sum.amount ?? 0);
+        totalVolume += Number(row._sum.amount ?? 0);
         totalFees += Number(row._sum.fee ?? 0);
       }
     }
 
-    const totalVolume = toNumber(totalVolumeMinor / 100);
+    totalVolume = toNumber(totalVolume);
 
     return res.status(200).json({
       success: true,
@@ -158,7 +159,7 @@ export const getOverview = async (_req: Request, res: Response) => {
         byCurrency: txByCurrency.map(item => ({
           currency: item.currency.toUpperCase(),
           count: item._count._all,
-          volume: toNumber(Number(item._sum.amount ?? 0) / 100),
+          volume: toNumber(Number(item._sum.amount ?? 0)),
           fees: toNumber(item._sum.fee)
         })),
         generatedAt: new Date().toISOString()
@@ -387,8 +388,8 @@ export const getMerchantById = async (req: Request, res: Response) => {
         gateways: merchant.gatewayVaults.map(v => redactAdminGateway(v)),
         recentTransactions: merchant.transactions.map(t => ({
           ...t,
-          amountMinor: Number(t.amount),
-          amount: toNumber(Number(t.amount) / 100),
+          amountMinor: majorToMinor(Number(t.amount), t.currency),
+          amount: toNumber(t.amount),
           fee: toNumber(t.fee)
         }))
       }
@@ -723,8 +724,8 @@ export const getTransactions = async (req: Request, res: Response) => {
       data: {
         items: transactions.map(t => ({
           ...t,
-          amountMinor: Number(t.amount),
-          amount: toNumber(Number(t.amount) / 100),
+          amountMinor: majorToMinor(Number(t.amount), t.currency),
+          amount: toNumber(t.amount),
           fee: toNumber(t.fee)
         })),
         pagination: {
@@ -1045,7 +1046,7 @@ export const getRevenue = async (_req: Request, res: Response) => {
     });
 
     const totalFees = grouped.reduce((acc, g) => acc + Number(g._sum.fee ?? 0), 0);
-    const totalVolume = grouped.reduce((acc, g) => acc + Number(g._sum.amount ?? 0) / 100, 0);
+    const totalVolume = grouped.reduce((acc, g) => acc + Number(g._sum.amount ?? 0), 0);
 
     return res.status(200).json({
       success: true,
@@ -1055,7 +1056,7 @@ export const getRevenue = async (_req: Request, res: Response) => {
         metrics: grouped.map(g => ({
           currency: g.currency.toUpperCase(),
           count: g._count._all,
-          volume: toNumber(Number(g._sum.amount ?? 0) / 100),
+          volume: toNumber(Number(g._sum.amount ?? 0)),
           fees: toNumber(g._sum.fee)
         }))
       }

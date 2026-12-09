@@ -350,10 +350,18 @@ export const getStore = async (req: AuthRequest, res: Response) => {
       });
     }
 
+    const config = storeConfig(store.routingRules);
     return res.json({
       success: true,
       data: {
         ...formatStore(store),
+        checkoutBranding: {
+          mode: (store.theme === 'dark' || store.theme === 'system' ? store.theme : 'light') as 'light' | 'dark' | 'system',
+          checkoutDisplayName: typeof config.checkoutDisplayName === 'string' ? config.checkoutDisplayName : store.name,
+          primaryColor: typeof config.primaryColor === 'string' ? config.primaryColor : '#059669',
+          autoReturnSeconds: typeof config.autoReturnSeconds === 'number' ? config.autoReturnSeconds : 5,
+          logoUrl: store.logoUrl ?? null
+        },
         apiKeys: store.apiKeys,
         webhooks: store.webhooks,
         gatewayVaults: store.gatewayVaults
@@ -499,6 +507,84 @@ export const updateStore = async (req: AuthRequest, res: Response) => {
     return res.json({ success: true, data: updated });
   } catch (error) {
     console.error('[MERCHANT_STORE_UPDATE_ERROR]', error);
+    return res.status(500).json({ success: false, error: { message: 'Erro interno.' } });
+  }
+};
+
+export const updateCheckoutBranding = async (req: AuthRequest, res: Response) => {
+  try {
+    const merchantId = authorizeMerchantPath(req, res);
+    if (!merchantId) return;
+
+    const rawId = (req.params as any).id;
+    const storeId = Array.isArray(rawId) ? String(rawId[0]) : String(rawId ?? '');
+
+    const store = await prisma.store.findFirst({
+      where: { id: storeId, merchantId },
+      select: { id: true, storeCode: true, name: true, theme: true, logoUrl: true, routingRules: true }
+    });
+
+    if (!store) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Loja não encontrada.' }
+      });
+    }
+
+    const rules: Record<string, unknown> =
+      store.routingRules && typeof store.routingRules === 'object' && !Array.isArray(store.routingRules)
+        ? { ...(store.routingRules as Record<string, unknown>) }
+        : {};
+
+    const existingConfig = storeConfig(rules);
+    const body = req.body ?? {};
+    const mode = body.mode === 'dark' || body.mode === 'system' ? body.mode : 'light';
+    const checkoutDisplayName =
+      typeof body.checkoutDisplayName === 'string' && body.checkoutDisplayName.trim()
+        ? body.checkoutDisplayName.trim()
+        : store.name;
+    const primaryColor =
+      typeof body.primaryColor === 'string' && /^#[0-9A-Fa-f]{6}$/.test(body.primaryColor.trim())
+        ? body.primaryColor.trim()
+        : (typeof existingConfig.primaryColor === 'string' ? existingConfig.primaryColor : '#059669');
+    const autoReturnSeconds =
+      Number.isFinite(Number(body.autoReturnSeconds)) ? Math.max(0, Math.min(60, Number(body.autoReturnSeconds))) : 5;
+    const logoUrl = body.logoUrl === null ? null : validOptionalUrl(body.logoUrl) ?? store.logoUrl;
+
+    const nextConfig = {
+      ...existingConfig,
+      checkoutDisplayName,
+      primaryColor,
+      autoReturnSeconds
+    };
+
+    rules._config = nextConfig;
+
+    await prisma.store.update({
+      where: { id: store.id },
+      data: {
+        theme: mode,
+        logoUrl,
+        routingRules: rules as Prisma.InputJsonObject
+      }
+    });
+
+    return res.json({
+      success: true,
+      data: {
+        storeId: store.id,
+        storeCode: store.storeCode,
+        checkoutBranding: {
+          mode,
+          checkoutDisplayName,
+          primaryColor,
+          autoReturnSeconds,
+          logoUrl
+        }
+      }
+    });
+  } catch (error) {
+    console.error('[MERCHANT_CHECKOUT_BRANDING_ERROR]', error);
     return res.status(500).json({ success: false, error: { message: 'Erro interno.' } });
   }
 };

@@ -34,6 +34,8 @@ import {
 import { hashApiKey, extractApiKey } from '../src/core/utils/api-key';
 import { createRateLimiter } from '../src/middleware/rate-limit.middleware';
 import { signMerchantWebhookPayload } from '../src/core/utils/webhook-dispatcher';
+import { minorToMajor, majorToMinor } from '../src/core/utils/currency-units';
+import { addBusinessDays, getEuAndBrazilHolidays } from '../src/core/utils/business-days';
 
 let passed = 0;
 let failed = 0;
@@ -271,6 +273,30 @@ async function main() {
     assert.ok(ctrlSrc.includes('storeId: tenant.storeId'), 'stripe-compat must enforce storeId tenant isolation');
     assert.ok(dispatcherSrc.includes("headers['x-nexflowx-signature']"), 'dispatcher must send x-nexflowx-signature');
     assert.ok(dispatcherSrc.includes("headers['x-xpay-signature']"), 'dispatcher must send x-xpay-signature');
+  });
+
+  await test('T13 currency minor/major conversion handles 2-decimal and zero-decimal currencies', () => {
+    assert.equal(minorToMajor(500, 'EUR'), 5);
+    assert.equal(minorToMajor(1599, 'eur'), 15.99);
+    assert.equal(majorToMinor(5, 'EUR'), 500);
+    assert.equal(minorToMajor(500, 'JPY'), 500);
+    assert.equal(majorToMinor(500, 'KRW'), 500);
+  });
+
+  await test('T14 D+3 business-day calculator excludes weekends and EU/BR holidays', () => {
+    const holidays2026 = getEuAndBrazilHolidays(2026);
+    assert.ok(holidays2026.has('2026-12-08'), 'Dec 8 (PT/ES) must be a holiday');
+    assert.ok(holidays2026.has('2026-04-03'), 'Good Friday 2026 must be a holiday');
+    assert.ok(holidays2026.has('2026-02-17'), 'Carnival Tuesday 2026 must be a holiday');
+    assert.ok(holidays2026.has('2026-06-04'), 'Corpus Christi 2026 must be a holiday');
+
+    // Mon 2026-12-07 + 3 business days skips Tue Dec 8 (holiday) -> Wed 9, Thu 10, Fri 11
+    const release = addBusinessDays(new Date('2026-12-07T12:00:00Z'), 3);
+    assert.equal(release.toISOString().slice(0, 10), '2026-12-11');
+
+    // Fri 2026-12-11 + 3 business days skips Sat 12, Sun 13 -> Mon 14, Tue 15, Wed 16
+    const releaseFri = addBusinessDays(new Date('2026-12-11T12:00:00Z'), 3);
+    assert.equal(releaseFri.toISOString().slice(0, 10), '2026-12-16');
   });
 
   console.log(`\n${passed} passed, ${failed} failed\n`);

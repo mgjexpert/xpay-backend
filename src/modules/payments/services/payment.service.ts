@@ -1,6 +1,7 @@
 import prisma from '../../../core/prisma';
 import { decryptCredentials } from '../../../core/utils/vault-crypto';
 import { createStripeClient } from '../../../core/utils/stripe-client';
+import { minorToMajor } from '../../../core/utils/currency-units';
 
 const STRIPE_SUPPORTED_METHODS = new Set([
   'card',
@@ -115,7 +116,7 @@ export const executePayment = async (data: {
               ? data.metadata.email
               : null,
         customer: typeof data.metadata?.name === 'string' ? data.metadata.name : null,
-        amount: data.amount,
+        amount: minorToMajor(data.amount, data.currency),
         currency: data.currency.toUpperCase(),
         status: 'pending',
         method: normalizedMethod,

@@ -29,6 +29,8 @@ import commerceRoutes from '../modules/commerce/routes/commerce.routes';
 import developerRoutes from '../modules/developer/routes/developer.routes';
 import adminRoutes from '../modules/admin/routes/admin.routes';
 import stripeCompatRoutes from '../modules/stripe-compat/routes/stripe-compat.routes';
+import payoutRequestsRoutes from '../modules/payout-requests/routes/payout-requests.routes';
+import storeControlRoutes from '../modules/store-control/routes/store-control.routes';
 
 import { authMiddleware } from '../middleware/auth.middleware';
 import {
@@ -231,11 +233,13 @@ api.use('/wallets', walletRoutes);
 api.use('/analytics', analyticsRoutes);
 api.use('/finance', financeRoutes);
 api.use('/payout-statements', payoutStatementRoutes);
+api.use('/payout-requests', payoutRequestsRoutes);
 api.use('/risk', riskRoutes);
 api.use('/treasury', treasuryRoutes);
 
 api.use('/', commerceRoutes);
 api.use('/', developerRoutes);
+api.use('/', storeControlRoutes);
 api.use('/', adminRoutes);
 
 app.use('/api/v1', api);

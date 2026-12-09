@@ -4,6 +4,7 @@ import prisma from '../../../core/prisma';
 import { resolveApiKey } from '../../../core/utils/api-key';
 import { decryptCredentials } from '../../../core/utils/vault-crypto';
 import { createStripeClient } from '../../../core/utils/stripe-client';
+import { minorToMajor } from '../../../core/utils/currency-units';
 import { logger } from '../../../core/utils/logger';
 
 interface ResolvedTenant {
@@ -295,7 +296,7 @@ export const createPaymentIntent = async (req: Request, res: Response) => {
           providerId: intent.id,
           reference: uniqueRef,
           customerEmail: typeof body.receipt_email === 'string' ? body.receipt_email.trim() : null,
-          amount,
+          amount: minorToMajor(amount, currency),
           currency: currency.toUpperCase(),
           status: mapStripeStatusToXpay(intent.status),
           method: paymentMethodTypes[0] || 'card',

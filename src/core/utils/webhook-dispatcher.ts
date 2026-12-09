@@ -1,5 +1,6 @@
 import prisma from '../prisma';
 import crypto from 'crypto';
+import { majorToMinor } from './currency-units';
 
 export function signMerchantWebhookPayload(payloadString: string, secret: string): string {
   return crypto.createHmac('sha256', secret).update(payloadString, 'utf8').digest('hex');
@@ -24,7 +25,7 @@ export const dispatchMerchantWebhook = async (transactionId: string, eventType: 
       transaction_id: transaction.id,
       reference: transaction.providerId || transaction.reference,
       merchant_reference: transaction.reference,
-      amount: Math.round(Number(transaction.amount)),
+      amount: majorToMinor(Number(transaction.amount), transaction.currency),
       currency: transaction.currency,
       status: transaction.status,
       method: transaction.method,

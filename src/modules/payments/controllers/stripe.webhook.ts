@@ -336,14 +336,11 @@ export const handleStripeWebhook =
         );
 
       /*
-       * Unit contract: transactions.amount is stored in MINOR
-       * units (cents) — both the checkout and the S2S charge paths
-       * create transactions with Stripe-style integer cents.
-       * Wallets and movements operate in MAJOR units, so convert
-       * once, here, before any financial arithmetic.
+       * Unit contract: transactions.amount is stored in MAJOR units
+       * (e.g. 5.00 for €5.00) matching wallets and movements.
        */
       const amountMajor =
-        Number(transaction.amount) / 100;
+        Number(transaction.amount);
 
       const feeRate = 0.02;
 
